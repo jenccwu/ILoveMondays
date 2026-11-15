@@ -1056,7 +1056,7 @@ const ON_DARK = TILE_DONE_TEXT; // text and icons on ink or accent fills
 // Where a season's own words are gathered. A step deeper than WASH so the
 // block reads as a container without taking any colour of its own.
 const EVIDENCE_WASH = "#EDE5D6";
-// The calendar's untimed "make time" tray: a half-step below the grid surface,
+// The calendar's untimed "find time" tray: a half-step below the grid surface,
 // enough to read as its own band without the weight of a recessed panel.
 const TRAY_FILL = "#F8F2E7";
 // The reflections family. Journalling is the one place the app leaves its
@@ -3153,7 +3153,7 @@ function Cell({
       e.stopPropagation();
       onOpenReflections?.(plainOf(singleRow.text), date);
     },
-    title: "View / edit reflection",
+    title: "Open reflection",
     style: ICON_BTN
   }, reflectBubbleSvg(cat.color, true)), onSetRowLink && /*#__PURE__*/React.createElement("button", {
     onClick: e => {
@@ -3343,7 +3343,7 @@ function Cell({
         e.stopPropagation();
         onOpenReflections?.(plainOf(row.text), date);
       },
-      title: "View / edit reflection",
+      title: "Open reflection",
       style: ICON_BTN
     }, reflectBubbleSvg(cat.color, true)), onSetRowLink && /*#__PURE__*/React.createElement("button", {
       onClick: e => {
@@ -5363,6 +5363,9 @@ function CalendarEventTile({
     title: it.isDone ? "Mark as not done" : "Mark as done",
     style: {
       position: "relative",
+      // Above the resize handle, which runs along the bottom of the tile and
+      // on a short event would otherwise cover half the circle.
+      zIndex: 1,
       background: "none",
       border: "none",
       cursor: "pointer",
@@ -5394,21 +5397,32 @@ function CalendarEventTile({
     strokeWidth: "1.5"
   })))), isOwnView && /*#__PURE__*/React.createElement("div", {
     draggable: false,
-    onMouseDown: e => {
+    // Pointer events, not mouse events, so a finger or pen on a tablet can
+    // drag the handle too. preventDefault on pointerdown also holds back the
+    // mouse events that would follow, so the grid doesn't start a
+    // drag-to-create underneath; touchAction keeps the page from scrolling.
+    onPointerDown: e => {
+      if (e.button !== 0) return;
       e.stopPropagation();
       e.preventDefault();
       setResizing({ ds, catId: it.cat.id, entryId: it.id, startY: e.clientY, startDuration: it.sched.duration });
     },
-    onClick: e => e.stopPropagation(),
+    onMouseDown: e => {
+      e.stopPropagation();
+      e.preventDefault();
+    },
     "data-resize-handle": "1",
-    title: "Drag to change duration",
+    title: NO_HOVER ? undefined : "Drag to change duration",
     style: {
       position: "absolute",
       left: 0,
       right: 0,
       bottom: 0,
-      height: 7,
-      cursor: "ns-resize"
+      // A finger needs more to grab than a cursor does. Capped at a third of
+      // the tile, so most of a short event is still plain tile.
+      height: NO_HOVER ? Math.max(7, Math.min(14, Math.floor(height / 3))) : 7,
+      cursor: "ns-resize",
+      touchAction: "none"
     }
   }, /*#__PURE__*/React.createElement("div", {
     style: {
@@ -5830,7 +5844,7 @@ function CalendarDayHeader({
         onReflectDay(ds, d.toLocaleDateString("en-US", { weekday: "long" }));
       }
     },
-    title: hasDayReflection ? "View / edit reflection" : "Reflect on this day",
+    title: hasDayReflection ? "Open reflection" : "Reflect on the day",
     style: {
       position: "absolute",
       top: 3,
@@ -5976,20 +5990,45 @@ function CalendarView({
       const deltaMin = Math.round(deltaY / CAL_HOUR_PX * 60 / 15) * 15;
       return Math.max(CAL_MIN_DURATION, resizing.startDuration + deltaMin);
     }
+    let moved = false;
     function onMove(e) {
+      // A fingertip wanders a few pixels during a plain tap; that isn't a drag.
+      if (Math.abs(e.clientY - resizing.startY) > (NO_HOVER ? 8 : 3)) moved = true;
       setResizePreview(computeDuration(e.clientY));
     }
     function onUp(e) {
+      // A tap on the handle that never moved isn't a resize: let its click
+      // through so it opens the event, the same as a tap anywhere else on it.
+      if (!moved) {
+        setResizing(null);
+        setResizePreview(null);
+        return;
+      }
       const finalDuration = computeDuration(e.clientY);
       onResizeItem(resizing.ds, resizing.entryId, finalDuration);
       setResizing(null);
       setResizePreview(null);
+      // Letting go over the tile, which has just grown under the cursor,
+      // would otherwise count as a click on it and open the event dialog.
+      const swallow = ev => {
+        ev.stopPropagation();
+        ev.preventDefault();
+      };
+      document.addEventListener("click", swallow, true);
+      setTimeout(() => document.removeEventListener("click", swallow, true), 0);
     }
-    document.addEventListener("mousemove", onMove);
-    document.addEventListener("mouseup", onUp);
+    // A cancelled touch (the system took the gesture) leaves the event as it was.
+    function onCancel() {
+      setResizing(null);
+      setResizePreview(null);
+    }
+    document.addEventListener("pointermove", onMove);
+    document.addEventListener("pointerup", onUp);
+    document.addEventListener("pointercancel", onCancel);
     return () => {
-      document.removeEventListener("mousemove", onMove);
-      document.removeEventListener("mouseup", onUp);
+      document.removeEventListener("pointermove", onMove);
+      document.removeEventListener("pointerup", onUp);
+      document.removeEventListener("pointercancel", onCancel);
     };
   }, [resizing]);
 
@@ -6093,7 +6132,7 @@ function CalendarView({
           e.stopPropagation();
           onOpenReflections(plainOf(it.text), ds);
         },
-        title: "View / edit reflection",
+        title: "Open reflection",
         style: ICON_BTN
       }, reflectBubbleSvg(it.cat.color, true)), onDeleteItem && /*#__PURE__*/React.createElement("button", {
         onClick: e => {
@@ -6224,7 +6263,7 @@ function CalendarView({
       paddingTop: 6,
       lineHeight: 1.25
     }
-  }, "make", /*#__PURE__*/React.createElement("br", null), "time"), dates.map((d, i) => /*#__PURE__*/React.createElement(UnscheduledDayCell, {
+  }, "find", /*#__PURE__*/React.createElement("br", null), "time"), dates.map((d, i) => /*#__PURE__*/React.createElement(UnscheduledDayCell, {
     key: i, d, i, todayStr, isOwnView, onItemDragChange, onReorderItem,
     onToggleDone, nudgeItem, onNudgeClick, canEditItems, onCreateItem,
     isDimmed, openEdit, openCreate, dragItem, setDragItem, hoveredKey,
@@ -10157,6 +10196,16 @@ function minToTime(min) {
 // Planner's save path read them by name, and keeping the names identical meant
 // neither had to be rewritten to move house.
 // ---------------------------------------------------------------------------
+// What the event dialog's fields hold, as one comparable string. Taken when
+// an event is opened and again at Save, so Save can tell whether anything was
+// actually edited. Done isn't a field: it applies at once, to that one day.
+function eventDialogSnapshot(f) {
+  return JSON.stringify([
+    f.name.trim(), f.linkUrl || null, [...f.pillarIds].sort(),
+    !!f.unscheduled, f.date, f.unscheduled ? null : f.start, f.unscheduled ? null : f.end,
+    f.repeat, [...f.repeatDays].sort((a, b) => a - b), f.repeatEnd || ""
+  ]);
+}
 function useEventDialog({ entries, rules }) {
   const [editingItem, setEditingItem] = useState(null);
   const [editName, setEditName] = useState("");
@@ -10182,24 +10231,31 @@ function useEventDialog({ entries, rules }) {
     const e = entries[ds]?.[entryId];
     if (!e) return;
     const m = e.text.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
-    setEditName(m ? m[1] : e.text);
-    setEditLinkUrl(m ? m[2] : null);
-    setEditPillarIds(pillarsOrDefault(e.pillars));
-    setEditDate(ds);
-    if (e.sched && !forceUnscheduled) {
-      setEditUnscheduled(false);
-      setEditStart(e.sched.start);
-      setEditEnd(minToTime(timeToMin(e.sched.start) + e.sched.duration));
-    } else {
-      setEditUnscheduled(true);
-      setEditStart("09:00");
-      setEditEnd("10:00");
-    }
     const rule = e.seriesId ? rules[e.seriesId] : null;
-    setEditRepeat(rule ? rule.freq : REPEAT_NONE);
-    setEditRepeatDays(rule ? [...rule.byDay] : [dowOfDs(ds)]);
-    setEditRepeatEnd(rule?.endDs || "");
-    setEditingItem({ ds, entryId, seriesId: rule ? rule.id : null });
+    const scheduled = !!e.sched && !forceUnscheduled;
+    const f = {
+      name: m ? m[1] : e.text,
+      linkUrl: m ? m[2] : null,
+      pillarIds: pillarsOrDefault(e.pillars),
+      unscheduled: !scheduled,
+      date: ds,
+      start: scheduled ? e.sched.start : "09:00",
+      end: scheduled ? minToTime(timeToMin(e.sched.start) + e.sched.duration) : "10:00",
+      repeat: rule ? rule.freq : REPEAT_NONE,
+      repeatDays: rule ? [...rule.byDay] : [dowOfDs(ds)],
+      repeatEnd: rule?.endDs || ""
+    };
+    setEditName(f.name);
+    setEditLinkUrl(f.linkUrl);
+    setEditPillarIds(f.pillarIds);
+    setEditDate(f.date);
+    setEditUnscheduled(f.unscheduled);
+    setEditStart(f.start);
+    setEditEnd(f.end);
+    setEditRepeat(f.repeat);
+    setEditRepeatDays(f.repeatDays);
+    setEditRepeatEnd(f.repeatEnd);
+    setEditingItem({ ds, entryId, seriesId: rule ? rule.id : null, opened: eventDialogSnapshot(f) });
   }
   // `endMinutes` (minutes from midnight) is supplied when the user drew the
   // block by dragging on the calendar grid; without it the dialog falls back
@@ -10378,74 +10434,81 @@ function EventDialog({ dlg, cats, onSave, actions }) {
     onChange: e => setEditLinkUrl(e.target.value.trim() || null),
     style: touchInputStyle
   }));
-  // Reflect keeps its verb whether or not something is written yet; the
-  // bubble fills in once there is a reflection, as it does on the calendar.
+  // Reflect is the bare bubble, as on the calendar's hover toolbar: it fills
+  // in once there is a reflection. The words live in the tooltip.
   const reflectButton = actions?.onReflect && /*#__PURE__*/React.createElement("button", {
     type: "button",
     onClick: actions.onReflect,
-    title: actions.reflected ? "Open your reflection" : "Reflect on this",
+    title: actions.reflected ? "Open reflection" : "How did it go?",
+    "aria-label": actions.reflected ? "Open reflection" : "How did it go?",
     style: {
       display: "flex",
       alignItems: "center",
-      gap: 6,
+      justifyContent: "center",
+      width: 30,
+      height: 30,
       background: "none",
-      border: `1px solid ${REFLECT}55`,
+      border: "none",
       borderRadius: 8,
       cursor: "pointer",
-      fontSize: 12,
-      fontWeight: 600,
-      fontFamily: "inherit",
       color: REFLECT,
-      padding: "5px 10px",
+      padding: 0,
       flexShrink: 0
     }
   }, /*#__PURE__*/React.createElement(ReflectBubble, {
+    size: 18,
     fill: actions.reflected ? REFLECT : "none"
-  }), "Reflect");
-  // Done sits beside Reflect. Unticked it is a quiet outline; ticked it
-  // fills with the event's pillar colour, the same shading a done tile gets.
+  }));
+  // Done is the same circle a calendar tile carries, and like the tile it
+  // sits to the right of the name: outside the field, so the name stays
+  // editable either way. Ticked, it fills with the event's pillar colour and
+  // shows a check. No words; the tooltip says it.
   const isDone = !!actions?.isDone;
   const doneButton = actions?.onToggleDone && /*#__PURE__*/React.createElement("button", {
     type: "button",
     "data-done-toggle": actions.doneKey,
     "aria-pressed": isDone,
+    "aria-label": isDone ? "Mark as not done" : "Mark as done",
     onClick: actions.onToggleDone,
     title: isDone ? "Mark as not done" : "Mark as done",
     style: {
       position: "relative",
       display: "flex",
       alignItems: "center",
-      gap: 6,
-      background: isDone ? actions.doneColor : "none",
-      border: `1px solid ${isDone ? actions.doneColor : HAIRLINE}`,
-      borderRadius: 8,
+      justifyContent: "center",
+      width: 34,
+      height: 34,
+      background: "none",
+      border: "none",
       cursor: "pointer",
-      fontSize: 12,
-      fontWeight: 600,
-      fontFamily: "inherit",
-      color: isDone ? ON_DARK : INK_3,
-      padding: "5px 10px",
+      padding: 0,
       flexShrink: 0
     }
-  }, /*#__PURE__*/React.createElement("svg", {
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      width: 22,
+      height: 22,
+      borderRadius: "50%",
+      boxSizing: "border-box",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      background: isDone ? actions.doneColor : SURFACE,
+      border: `2px solid ${isDone ? actions.doneColor : PLAN_RING}`,
+      color: ON_DARK
+    }
+  }, isDone && /*#__PURE__*/React.createElement("svg", {
     width: "12",
     height: "12",
     viewBox: "0 0 12 12"
-  }, isDone ? /*#__PURE__*/React.createElement("path", {
+  }, /*#__PURE__*/React.createElement("path", {
     d: "M2 6.4L4.7 9L10 3.4",
     fill: "none",
     stroke: "currentColor",
-    strokeWidth: "1.6",
+    strokeWidth: "1.8",
     strokeLinecap: "round",
     strokeLinejoin: "round"
-  }) : /*#__PURE__*/React.createElement("circle", {
-    cx: "6",
-    cy: "6",
-    r: "4.5",
-    fill: "none",
-    stroke: PLAN_RING,
-    strokeWidth: "1.5"
-  })), isDone ? "Done" : "Mark done");
+  }))));
   const deleteButton = actions?.onDelete && /*#__PURE__*/React.createElement("button", {
     type: "button",
     onClick: actions.onDelete,
@@ -10508,7 +10571,13 @@ function EventDialog({ dlg, cats, onSave, actions }) {
       alignItems: "center",
       gap: 6
     }
-  }, doneButton, reflectButton)), /*#__PURE__*/React.createElement("input", {
+  }, reflectButton)), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      alignItems: "center",
+      gap: 6
+    }
+  }, /*#__PURE__*/React.createElement("input", {
     value: editName,
     onChange: e => setEditName(e.target.value),
     onKeyDown: e => {
@@ -10518,6 +10587,8 @@ function EventDialog({ dlg, cats, onSave, actions }) {
     autoFocus: true,
     placeholder: "Event name",
     style: {
+      flex: 1,
+      minWidth: 0,
       border: `1px solid ${HAIRLINE}`,
       borderRadius: 8,
       padding: "9px 11px",
@@ -10526,7 +10597,7 @@ function EventDialog({ dlg, cats, onSave, actions }) {
       outline: "none",
       color: INK
     }
-  }), /*#__PURE__*/React.createElement("div", {
+  }), doneButton), /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 10,
       letterSpacing: "0.08em",
@@ -10558,18 +10629,7 @@ function EventDialog({ dlg, cats, onSave, actions }) {
         padding: "4px 9px",
         ...pillarChip(cat, sel)
       }
-    }, sel && /*#__PURE__*/React.createElement("svg", {
-      width: "9",
-      height: "9",
-      viewBox: "0 0 24 24",
-      fill: "none",
-      stroke: "currentColor",
-      strokeWidth: "3",
-      strokeLinecap: "round",
-      strokeLinejoin: "round"
-    }, /*#__PURE__*/React.createElement("polyline", {
-      points: "20 6 9 17 4 12"
-    })), cat.label);
+    }, cat.label);
   })), /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
@@ -11985,37 +12045,15 @@ function PlannerSidebar({
 // and the pillar focus chips on the right. Both week views render it at their
 // top. Each cluster carries the same small caps label, so the row reads as two
 // labelled controls: what you're looking at, and how it's narrowed.
-function ViewToolbar({ viewMode, setViewMode, displayCats, selectedPillar, togglePillarFilter }) {
-  return React.createElement("div", {
-    style: {
-      display: "flex",
-      flexWrap: "wrap",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: "8px 16px",
-      // Page-level controls: they sit on the planner background above the
-      // grid's card rather than being its first row, so the grid has a clean
-      // top edge and the controls read as acting on it.
-      padding: "0 2px 10px"
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    key: "view",
-    style: { display: "flex", alignItems: "center", gap: 7, flexShrink: 0 }
-  }, /*#__PURE__*/React.createElement("span", {
-    key: "view-label",
-    id: "view-switch-label",
-    style: {
-      fontSize: 10,
-      fontWeight: 600,
-      letterSpacing: "0.1em",
-      textTransform: "uppercase",
-      color: MUTED,
-      flexShrink: 0
-    }
-  }, "View"), /*#__PURE__*/React.createElement("div", {
-    key: "mode",
+// The Calendar | Pillars switch. It sits at the left end of the week row,
+// level with the week arrows, rather than on a toolbar row of its own: the
+// Focus chips that shared that row are gone (a pillar is focused from its row
+// in the Pillars view, or from the picker in Ideas or Reflections), and the
+// switch alone didn't earn a row.
+function ViewSwitch({ viewMode, setViewMode }) {
+  return /*#__PURE__*/React.createElement("div", {
     role: "group",
-    "aria-labelledby": "view-switch-label",
+    "aria-label": "View",
     style: {
       display: "flex",
       background: HAIRLINE,
@@ -12023,7 +12061,7 @@ function ViewToolbar({ viewMode, setViewMode, displayCats, selectedPillar, toggl
       padding: 2,
       flexShrink: 0
     }
-  }, [["calendar", "Schedule"], ["pillar", "Pillars"]].map(([mode, label]) => /*#__PURE__*/React.createElement("button", {
+  }, [["calendar", "Calendar"], ["pillar", "Pillars"]].map(([mode, label]) => /*#__PURE__*/React.createElement("button", {
     key: mode,
     onClick: () => setViewMode(mode),
     "aria-pressed": viewMode === mode ? "true" : "false",
@@ -12041,51 +12079,7 @@ function ViewToolbar({ viewMode, setViewMode, displayCats, selectedPillar, toggl
       boxShadow: viewMode === mode ? "0 1px 3px rgba(0,0,0,0.1)" : "none",
       transition: "all 0.15s ease"
     }
-  }, label)))),
-  // The focus cluster is its own flex child pushed to the far end, so the gap
-  // between it and the mode switch does the separating that a rule used to.
-  // It wraps internally rather than as loose chips, so on a narrow window the
-  // label stays attached to what it labels instead of stranding itself.
-  /*#__PURE__*/React.createElement("div", {
-    key: "focus",
-    style: {
-      display: "flex",
-      flexWrap: "wrap",
-      alignItems: "center",
-      justifyContent: "flex-end",
-      gap: "6px 7px",
-      marginLeft: "auto"
-    }
-  }, /*#__PURE__*/React.createElement("span", {
-    key: "focus-label",
-    style: {
-      fontSize: 10,
-      fontWeight: 600,
-      letterSpacing: "0.1em",
-      textTransform: "uppercase",
-      color: MUTED,
-      flexShrink: 0
-    }
-  }, "Focus"), displayCats.map(cat => {
-    const selected = selectedPillar === cat.id;
-    return /*#__PURE__*/React.createElement("button", {
-      key: cat.id,
-      onClick: () => togglePillarFilter(cat.id),
-      style: {
-        display: "flex",
-        alignItems: "center",
-        fontSize: 10,
-        fontWeight: 700,
-        letterSpacing: "0.07em",
-        textTransform: "uppercase",
-        fontFamily: "inherit",
-        cursor: "pointer",
-        padding: "4px 9px",
-        transition: "all 0.12s ease",
-        ...pillarChip(cat, selected)
-      }
-    }, cat.label);
-  })));
+  }, label)));
 }
 // The rising heart from the app icon: a heart cut off at the baseline, like a
 // sun coming up. Sized in em so it scales with the text it sits in; as the "o"
@@ -12678,7 +12672,7 @@ function PillarDayHeader({
         openReflectWithItem("", d.toLocaleDateString("en-US", { weekday: "long" }), REFLECT, ds, null, null, { day: true });
       }
     },
-    title: hasDayReflection ? "View / edit reflection" : "Reflect on this day",
+    title: hasDayReflection ? "Open reflection" : "Reflect on the day",
     style: {
       position: "absolute",
       top: 3,
@@ -13213,7 +13207,7 @@ function PhoneTray({ viewMode, setViewMode, onReflect, onMore, reflectActive, mo
       React.createElement("div", {
         role: "group", "aria-labelledby": "phone-view-label",
         style: { display: "flex", gap: 2, padding: 3, borderRadius: 8, background: HAIRLINE }
-      }, seg("calendar", "Schedule"), seg("pillar", "Pillars"))),
+      }, seg("calendar", "Calendar"), seg("pillar", "Pillars"))),
     React.createElement("span", { style: { width: 1, height: 36, background: HAIRLINE, margin: "0 2px" } }),
     btn("reflect", "Reflect", onReflect, reflectActive, REFLECT),
     btn("more", "More", onMore, moreActive, ACCENT));
@@ -13424,7 +13418,7 @@ function PhoneRail({ viewMode, setViewMode, onReflect, onMore, reflectActive, mo
     React.createElement("div", {
       role: "group", "aria-labelledby": "phone-rail-view-label",
       style: { display: "flex", flexDirection: "column", gap: 2, padding: 3, margin: "0 5px", borderRadius: 8, background: HAIRLINE }
-    }, seg("calendar", "Schedule"), seg("pillar", "Pillars")),
+    }, seg("calendar", "Calendar"), seg("pillar", "Pillars")),
     React.createElement("span", { style: { height: 1, background: HAIRLINE, margin: "6px 12px" } }),
     btn("reflect", "Reflect", onReflect, reflectActive, REFLECT),
     btn("more", "More", onMore, moreActive, ACCENT));
@@ -14433,6 +14427,16 @@ function Planner() {
       byDay: editRepeat === REPEAT_DAILY ? [...ALL_DAYS] : [...editRepeatDays].sort((a, b) => a - b),
       endDs: editRepeatEnd || null
     };
+    // Saving an occurrence with nothing edited (ticking Done, say, which has
+    // already applied to this day alone) has nothing to ask about.
+    if (editingItem?.seriesId && editingItem.opened === eventDialogSnapshot({
+      name: editName, linkUrl: editLinkUrl, pillarIds: editPillarIds,
+      unscheduled: editUnscheduled, date: targetDs, start: editStart, end: editEnd,
+      repeat: editRepeat, repeatDays: editRepeatDays, repeatEnd: editRepeatEnd
+    })) {
+      setEditingItem(null);
+      return;
+    }
     // Changing something that belongs to a series is the one case where the
     // app can't infer what was meant, so it asks instead of guessing.
     if (editingItem?.seriesId) {
@@ -14608,12 +14612,10 @@ function Planner() {
   // dims everything else instead of removing it: the week keeps its shape, so
   // you can see what you're setting aside as well as what you're focusing on.
   const [selectedPillar, setSelectedPillar] = useState(null);
-  // The toolbar's door. Picking a pillar from the top of the week is a move
-  // toward doing something with it, so the ideas for it come along.
   // The app's one pillar focus. Everything that narrows to a pillar reads
-  // it: the planner dims the rest, Ideas shows that pillar's bench, and
+  // it: the Pillars view dims the other rows (the calendar doesn't), Ideas shows that pillar's bench, and
   // Reflections shows what was written about it. Every control that picks a
-  // pillar \u2014 the chips above the planner, a pillar row, a row's reflection
+  // pillar \u2014 a pillar row, a row's reflection
   // count, the picker at the top of either panel \u2014 sets this, and only this.
   //
   // Clearing it leaves Ideas on the pillar it was showing. Focus is how you
@@ -14641,25 +14643,14 @@ function Planner() {
     return selectedPillar != null && !(allCats || []).some(c => c.id === selectedPillar);
   }
   // A pillar with no focus set reads normally; once one is chosen the others
-  // recede. Clearing the focus is one click on the lit chip.
+  // recede. Clearing the focus is one click on the lit row.
   const focusRowOpacity = catId => selectedPillar != null && selectedPillar !== catId ? 0.28 : 1;
-  // One toolbar, built here and handed to whichever view is on screen, so the
-  // row is literally the same element in both places instead of two that have
-  // to be kept in sync.
-  //
-  // Reading left to right: what you're looking at, then a rule, then how it's
-  // narrowed. The mode switch goes first because it's the persistent control —
-  // anchoring it left means the row shortens from the right rather than
-  // emptying out from the left and leaving a lone button floating.
-  //
-  // "View: Schedule | Pillars". The buttons used to say "By time" / "By pillar",
-  // with the "by" keeping "Pillars" from reading as one more pillar chip beside
-  // the Focus chips. The View label now does that job — it marks the pair as a
-  // way of seeing the week, the way Focus marks the chips — so the buttons can
-  // be plain nouns. The sidebar where pillars are defined is "My pillars", so
-  // the bare word always means this view.
-  const toolbar = /*#__PURE__*/React.createElement(ViewToolbar, {
-    viewMode, setViewMode, displayCats, selectedPillar, togglePillarFilter
+  // The Calendar | Pillars switch, placed at the left of the week row. The
+  // Focus chips that used to share a toolbar row with it are gone; with them
+  // went the "View" label, which existed to keep "Pillars" from reading as
+  // one more chip.
+  const viewSwitch = /*#__PURE__*/React.createElement(ViewSwitch, {
+    viewMode, setViewMode
   });
   // Everything the calendar needs apart from which days and the toolbar; the
   // desktop week and the phone's day planner share it.
@@ -14681,14 +14672,17 @@ function Planner() {
     onDeleteItem: isOwnView ? (ds, catId, entryId) => deleteEntryById(ds, entryId) : null,
     canEditItems: isOwnView,
     onCreateItem: isOwnView ? createCalendarItem : null,
-    isDimmed: isDimmedByFocus,
+    // The calendar shows the whole week whatever the focus. Narrowing to one
+    // pillar is the Pillars view's job, where the lit row shows the focus and
+    // clears it; a dimmed calendar would have nothing on screen to say why.
+    isDimmed: () => false,
     onReflectDay: isOwnView ? (ds, weekday) => openReflectWithItem("", weekday, REFLECT, ds, null, null, { day: true }) : null,
     onOpenDayReflection: isOwnView ? ds => openDayReflection(ds) : null,
     dayReflectionDates: isOwnView ? dayReflectionDates : null,
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v10.23.2";
+  const APP_VERSION = "v11.15.10";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
@@ -14846,12 +14840,19 @@ return /*#__PURE__*/React.createElement("div", {
   // and the one conditional control (Today, which only exists once you've
   // left the current week) hangs off its right edge absolutely rather than
   // joining the flow and shoving the arrows sideways the moment it appears.
-  /*#__PURE__*/React.createElement(WeekNav, {
+  /*#__PURE__*/React.createElement("div", {
+    style: {
+      position: "absolute",
+      left: 2,
+      top: "50%",
+      transform: "translateY(-50%)"
+    }
+  }, viewSwitch), /*#__PURE__*/React.createElement(WeekNav, {
     offset, setOffset, dates
   })), (viewMode === "calendar" ? /*#__PURE__*/React.createElement(CalendarView, {
     ...calendarProps,
     dates: dates,
-    toolbar: toolbar
+    toolbar: null
   }) : /*#__PURE__*/React.createElement(PillarWeekGrid, {
     draggingCell, setDraggingCell, draggingLine, setDraggingLine,
     setCrossCellHover, draggedId, dragOverId, dragPos, dragScope, hoveredId,
@@ -14864,7 +14865,7 @@ return /*#__PURE__*/React.createElement("div", {
     handleRowDrop, resetRowDrag, handleCellIdeaDrop, handleLineCellMove,
     setItemLinkById, deleteEntryTagById, colTemplate, reflectedItemTexts,
     dayReflectionDates, reflectionsByPillar, openEditById, openCreate,
-    selectedPillar, togglePillarFilter, focusRowOpacity, toolbar
+    selectedPillar, togglePillarFilter, focusRowOpacity, toolbar: null
   })), /*#__PURE__*/React.createElement("div", {
     style: {
       display: "flex",
