@@ -19,6 +19,7 @@
   <script src="https://cdn.jsdelivr.net/npm/firebase@12.19.0/firebase-auth-compat.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/firebase@12.19.0/firebase-firestore-compat.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/firebase@12.19.0/firebase-app-check-compat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/firebase@12.19.0/firebase-remote-config-compat.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&display=swap" rel="stylesheet">
   <script>/**
@@ -649,6 +650,7 @@ const cloud = {
       } catch (err) { console.warn("App Check didn't start", err); }
     }
     this.fs = firebase.firestore();
+    loadRemoteModel();
     return true;
   },
 
@@ -6675,19 +6677,22 @@ async function aiFetch(url, options, { onRetry } = {}) {
     if (res.ok) return json || {};
     const retryable = AI_OVERLOAD_STATUSES.indexOf(res.status) !== -1;
     if (!retryable || attempt >= AI_RETRY_DELAYS_MS.length) {
-      throw new Error(describeConnectionError(res.status, json, { retried: retryable }));
+      const err = new Error(describeConnectionError(res.status, json, { retried: retryable }));
+      err.status = res.status;
+      throw err;
     }
     if (onRetry) onRetry(attempt + 1, AI_RETRY_DELAYS_MS.length + 1);
     await new Promise(r => setTimeout(r, AI_RETRY_DELAYS_MS[attempt]));
   }
 }
 
-function geminiBody({ system, prompt, maxTokens, wantJson }) {
+function geminiBody({ system, prompt, maxTokens, wantJson, tools }) {
   const body = {
     contents: [{ role: "user", parts: [{ text: prompt }] }],
     generationConfig: { maxOutputTokens: maxTokens }
   };
   if (wantJson) body.generationConfig.responseMimeType = "application/json";
+  if (tools && tools.length) body.tools = tools;
   if (system) body.systemInstruction = { parts: [{ text: system }] };
   return body;
 }
@@ -6699,81 +6704,225 @@ const FIREBASE_AI_URL = "https://firebasevertexai.googleapis.com/v1beta/projects
 
 const firebaseGeminiProvider = {
   id: "firebase",
-  async complete({ model, system, prompt, maxTokens = 4096, json: wantJson = false, allowTruncated = false }) {
+  // The model that actually answered the last request. Usually the one asked
+  // for; the safety-net model when the one asked for has been retired.
+  lastModel: null,
+  async complete({ model, system, prompt, maxTokens = 4096, json: wantJson = false, allowTruncated = false, fallback = true, tools = null }) {
     const headers = await cloud.aiHeaders();
-    const url = `${FIREBASE_AI_URL}${encodeURIComponent(FIREBASE_CONFIG.projectId)}/models/${encodeURIComponent(model)}:generateContent`;
-    const res = await aiFetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(geminiBody({ system, prompt, maxTokens, wantJson }))
-    });
+    const body = JSON.stringify(geminiBody({ system, prompt, maxTokens, wantJson, tools }));
+    const ask = m => aiFetch(
+      `${FIREBASE_AI_URL}${encodeURIComponent(FIREBASE_CONFIG.projectId)}/models/${encodeURIComponent(m)}:generateContent`,
+      { method: "POST", headers, body });
+    let used = model;
+    let res;
+    try {
+      res = await ask(model);
+    } catch (err) {
+      // 404 means Google no longer knows the model: retired, or a typo in the
+      // Firebase console. Rather than fail a season reading over it, ask the
+      // safety-net model, and say which one wrote it (`lastModel`).
+      if (!fallback || err.status !== 404 || model === AI_FALLBACK_MODEL) throw err;
+      console.warn(`Model ${model} not found; using ${AI_FALLBACK_MODEL}`);
+      used = AI_FALLBACK_MODEL;
+      res = await ask(used);
+    }
+    this.lastModel = used;
     assertComplete(((res.candidates || [])[0] || {}).finishReason, parseGeminiText(res), { allowTruncated });
     return parseGeminiText(res);
   }
 };
 
-// The model. AI_MODEL is the default; a model chosen in Settings
-// replaces it. Firebase offers no list of models to a browser, so the menu is
-// a short hand-picked list taken from Google's Firebase models page, plus
-// "Other" for any name typed in. Whatever is chosen is tried with a one-word
-// request before it's saved, so a list that has gone stale fails gently.
+// The model. Which Gemini model is best changes every few weeks, so the app
+// doesn't name one. The choice lives in Firebase Remote Config, as the
+// `model_name` parameter (Firebase console > Run > Remote Config). Change it
+// there and every device picks it up the next time ILM opens, with no new
+// version of the app. That's Google's recommended way to handle Firebase
+// models changing.
 //
-// AI_MODEL_CHOICES was checked against that page on 13 Oct 2026, the day
-// Gemini 4 Argon came out. Refresh it when Google's lineup moves on. `tag`
-// is a few words on what each is like.
-const AI_MODEL = "gemini-3.1-pro-preview";
+// What decides the model, first match wins:
+//   1. A model picked under "Other…" in Settings (synced, every device).
+//   2. `model_name` from Remote Config.
+//   3. AI_FALLBACK_MODEL, used only if Remote Config can't be reached or is
+//      blank. It's Google's `-latest` alias, which moves to each new Flash
+//      release by itself, so this line never needs updating either. It's also
+//      the safety net when the chosen model has been retired (see `complete`).
+const AI_FALLBACK_MODEL = "gemini-flash-latest";
 const AI_MODELS_PAGE = "https://firebase.google.com/docs/ai-logic/models";
-const AI_MODEL_CHOICES = [
-  {
-    id: "gemini-4-argon",
-    label: "Gemini 4 Argon",
-    tag: "most capable"
-  },
-  {
-    id: "gemini-3.8-flash",
-    label: "Gemini 3.8 Flash",
-    tag: "fast, good value"
-  },
-  {
-    id: "gemini-3.5-flash-lite",
-    label: "Gemini 3.5 Flash-Lite",
-    tag: "fastest, cheapest"
-  },
-  {
-    id: "gemini-3.1-pro-preview",
-    label: "Gemini 3.1 Pro preview",
-    tag: "older"
+const REMOTE_MODEL_PARAM = "model_name";
+// How often a fresh value is fetched. Short, so a change made in the console
+// is picked up the same day; Remote Config is cheap to ask.
+const REMOTE_FETCH_INTERVAL_MS = 5 * 60 * 1000;
+
+// Anything showing the model's name listens here, so a Remote Config answer,
+// a pick in Settings, or a model found by "Check for updated models" shows up
+// everywhere at once.
+const aiModelSubs = new Set();
+function notifyAIModel() { aiModelSubs.forEach(fn => { try { fn(); } catch {} }); }
+function subscribeAIModel(fn) { aiModelSubs.add(fn); return () => aiModelSubs.delete(fn); }
+// Re-renders the calling component when the model changes; returns it.
+function useAIModel() {
+  const [, setTick] = useState(0);
+  useEffect(() => subscribeAIModel(() => setTick(n => n + 1)), []);
+  return currentAIModel();
+}
+
+const remoteModel = {
+  value: "",        // the model Remote Config names, once known
+  state: "loading", // "loading" | "ready" | "unavailable"
+  set(value, state) {
+    this.value = String(value || "").trim().replace(/^models\//, "");
+    this.state = state;
+    notifyAIModel();
   }
-];
+};
 
-function aiModelChoice(id) {
-  return AI_MODEL_CHOICES.find(c => c.id === id) || null;
+// Reads the last value this device saw straight away (Remote Config keeps it),
+// then asks Firebase for the current one. Nothing waits on this: until it
+// answers, the cached value or the fallback is used.
+async function loadRemoteModel() {
+  if (typeof firebase === "undefined" || typeof firebase.remoteConfig !== "function") {
+    remoteModel.set("", "unavailable");
+    return;
+  }
+  try {
+    const rc = firebase.remoteConfig();
+    rc.settings.minimumFetchIntervalMillis = REMOTE_FETCH_INTERVAL_MS;
+    rc.defaultConfig = { [REMOTE_MODEL_PARAM]: "" };
+    await rc.ensureInitialized();
+    const cached = rc.getString(REMOTE_MODEL_PARAM);
+    if (cached) remoteModel.set(cached, "ready");
+    await rc.fetchAndActivate();
+    const fresh = rc.getString(REMOTE_MODEL_PARAM);
+    remoteModel.set(fresh, fresh ? "ready" : "unavailable");
+  } catch (err) {
+    console.warn("Remote Config didn't load", err);
+    remoteModel.set(remoteModel.value, remoteModel.value ? "ready" : "unavailable");
+  }
 }
+
+// The recommended model: Remote Config's, else the fallback.
+function recommendedAIModel() {
+  return remoteModel.value || AI_FALLBACK_MODEL;
+}
+
+// A readable name from the model's ID, so nothing here goes stale:
+// "gemini-4-carbon" reads "Gemini 4 Carbon", "gemini-flash-latest" reads
+// "Gemini Flash (latest)".
 function aiModelLabel(id) {
-  const c = aiModelChoice(id);
-  return c ? c.label : id;
+  let s = String(id || "").trim().replace(/^models\//, "");
+  if (!s) return "";
+  const latest = /-latest$/.test(s);
+  s = s.replace(/-latest$/, "");
+  const words = s.split("-").filter(Boolean).map(w => /^\d/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1));
+  return words.join(" ") + (latest ? " (latest)" : "");
 }
 
+// The model picked by hand in Settings, if any. Empty means follow the
+// recommendation.
+function pinnedAIModel() {
+  return String(db.readRaw(K.aiModel) || "").trim();
+}
 
 function currentAIModel() {
-  return String(db.readRaw(K.aiModel) || "").trim() || AI_MODEL;
+  return pinnedAIModel() || recommendedAIModel();
 }
 
 // Asks the model for one word. Resolves if it answered, throws the sentence
-// to show if it didn't.
+// to show if it didn't. No safety net here: the point is to find out whether
+// this exact model answers.
 async function checkAIModel(model) {
   await firebaseGeminiProvider.complete({
     model,
     prompt: "Reply with the single word: ok",
     maxTokens: 256,
-    allowTruncated: true
+    allowTruncated: true,
+    fallback: false
   });
 }
 
+// Saving nothing clears the pin, and the recommended model takes over again.
 function saveAIModel(model) {
   const m = String(model || "").trim();
-  if (!m || m === AI_MODEL) db.remove(K.aiModel);
+  if (!m) db.remove(K.aiModel);
   else db.writeRaw(K.aiModel, m);
+  notifyAIModel();
+}
+
+// "Check for updated models". Firebase gives a browser no list of models, so
+// Gemini is asked to read Google's own list (the URL context tool) and name
+// the most capable stable model for this kind of writing. Its answer is only
+// a suggestion until that exact model has answered a one-word test; then it
+// becomes the model, on every device. Nothing changes if the answer looks
+// wrong, the model doesn't answer, or the current one is still the best.
+//
+// Resolves { kind: "same" | "switched", model, previous, previousPin, why }.
+// Throws the sentence to show if the check itself couldn't be done.
+const MODEL_ID_PATTERN = /^gemini-[a-z0-9][a-z0-9.\-]*$/;
+const MODEL_ID_UNSUITABLE = /(image|tts|live|audio|embed|preview|exp|latest|banana|vision)/;
+
+function buildModelCheckPrompt(current) {
+  return [
+    `Read this page: ${AI_MODELS_PAGE}`,
+    "",
+    "It lists the Gemini models available through Firebase AI Logic. Choose the single model best suited to writing a long, thoughtful, personal reflection on three months of someone's life: careful reasoning and good writing matter far more than speed or cost.",
+    "",
+    "The model must:",
+    "- be listed as Stable (not preview or experimental, and not a -latest alias);",
+    "- be a general-use text model (not image, text-to-speech, Live, audio or embedding);",
+    "- have no shutdown or retirement date listed.",
+    "Among those, prefer the one the page describes as the most capable or strongest at reasoning.",
+    "",
+    `The app currently uses: ${current}. If that is still the best choice, return it.`,
+    "",
+    'Reply with only a JSON object, no other text: {"id": "exact model ID as written on the page", "why": "one short sentence on why it is the best choice"}'
+  ].join("\n");
+}
+
+function parseModelCheck(raw) {
+  const s = String(raw || "");
+  const a = s.indexOf("{"), b = s.lastIndexOf("}");
+  if (a === -1 || b <= a) return null;
+  const obj = safeParse(s.slice(a, b + 1), null);
+  if (!obj || typeof obj.id !== "string") return null;
+  const id = obj.id.trim().replace(/^models\//, "").toLowerCase();
+  if (!MODEL_ID_PATTERN.test(id) || MODEL_ID_UNSUITABLE.test(id)) return null;
+  return { id, why: String(obj.why || "").trim().slice(0, 240) };
+}
+
+async function findBestAIModel() {
+  if (!cloud.user) throw new Error("Sign in to check for models.");
+  const current = currentAIModel();
+  const ask = model => firebaseGeminiProvider.complete({
+    model,
+    prompt: buildModelCheckPrompt(current),
+    tools: [{ urlContext: {} }],
+    // Reading the page and thinking it over both draw on this ceiling.
+    maxTokens: 8000,
+    allowTruncated: true,
+    fallback: false
+  });
+  let raw;
+  try {
+    raw = await ask(current);
+  } catch (err) {
+    // Not every model can read web pages. The safety-net model is asked
+    // instead before giving up.
+    if (current === AI_FALLBACK_MODEL) throw err;
+    raw = await ask(AI_FALLBACK_MODEL);
+  }
+  const found = parseModelCheck(raw);
+  if (!found) throw new Error("Couldn't make sense of Google's model list just now. Try again later.");
+  const previousPin = pinnedAIModel();
+  if (found.id === current) return { kind: "same", model: current, why: found.why };
+  try {
+    await checkAIModel(found.id);
+  } catch {
+    throw new Error(`Found ${aiModelLabel(found.id)}, but it didn't answer a test, so ILM is staying with ${aiModelLabel(current)}.`);
+  }
+  // If the Firebase recommendation already names it, follow that rather than
+  // pinning, so a later change in the console still reaches this device.
+  saveAIModel(found.id === recommendedAIModel() ? "" : found.id);
+  return { kind: "switched", model: found.id, previous: current, previousPin, why: found.why };
 }
 
 // `ready` is the question every AI-backed feature actually wants answered:
@@ -7789,7 +7938,7 @@ async function generateSeasonReading(season, { cats, goals, userName, store, mod
     start: season.start,
     end: season.end,
     generatedAt: new Date().toISOString(),
-    model,
+    model: firebaseGeminiProvider.lastModel || model,
     partial: !readiness.ready,
     counts: signals.counts,
     reading,
@@ -8824,7 +8973,64 @@ function SeasonReading({ entry, cats, goalFor, canEdit, onClose, onNote, onPilla
 // reader makes here — ask a different model — which always starts fresh, and
 // says so before anything is replaced.
 // ---------------------------------------------------------------------------
+// Which model will write the reading, said before it's written, with a way
+// to find a better one first. "Check for updated models" asks Gemini to read
+// Google's list (see findBestAIModel); a better model is tested, then used,
+// and the switch can be undone right there.
+function SeasonModelLine({ lead = "Readings are written by", disabled = false }) {
+  const model = useAIModel();
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState(null); // { kind, text, undo? }
+
+  async function check() {
+    if (checking || disabled) return;
+    setChecking(true);
+    setResult(null);
+    try {
+      const r = await findBestAIModel();
+      if (r.kind === "same") {
+        setResult({ kind: "same", text: `${aiModelLabel(r.model)} is still the best choice.` + (r.why ? ` ${r.why}` : "") });
+      } else {
+        setResult({
+          kind: "switched",
+          text: `Switched to ${aiModelLabel(r.model)} (was ${aiModelLabel(r.previous)}).` + (r.why ? ` ${r.why}` : ""),
+          undo: () => { saveAIModel(r.previousPin); setResult(null); }
+        });
+      }
+    } catch (err) {
+      setResult({ kind: "failed", text: String((err && err.message) || "Couldn't check just now.") });
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  const link = on => ({
+    background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 11, fontWeight: 600,
+    color: on ? INK_3 : FAINT, textDecoration: "underline", textUnderlineOffset: 3,
+    textDecorationColor: on ? HAIRLINE : "transparent", cursor: on ? "pointer" : "default"
+  });
+  return React.createElement("div", { className: "season-model-line", style: { display: "flex", flexDirection: "column", gap: 4 } },
+    React.createElement("div", { style: { fontSize: 11, lineHeight: 1.5, color: MUTED, display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "0 6px" } },
+      lead && React.createElement("span", null, `${lead} `, React.createElement("span", { style: { color: INK_2, fontWeight: 600 } }, aiModelLabel(model))),
+      lead && React.createElement("span", { "aria-hidden": "true" }, "\u00b7"),
+      React.createElement("button", {
+        className: "season-model-check",
+        onClick: check,
+        disabled: checking || disabled,
+        style: link(!checking && !disabled)
+      }, checking ? "Checking Google\u2019s model list\u2026" : "Check for updated models")),
+    result && React.createElement("div", {
+      className: "season-model-result",
+      style: { fontSize: 11, lineHeight: 1.5, color: result.kind === "failed" ? INK_2 : INK_3 }
+    },
+      result.text,
+      result.undo && React.createElement(React.Fragment, null, " ",
+        React.createElement("button", { className: "season-model-undo", onClick: result.undo, style: link(true) }, "Undo")))
+  );
+}
+
 function SeasonFooter({ entry, canEdit, busy, error, noteCount, onRegenerate }) {
+  useAIModel();
   const [choosing, setChoosing] = useState(false);
   const hasNotes = noteCount > 0;
   const written = fmtShortDate(String(entry.generatedAt || "").slice(0, 10));
@@ -8910,7 +9116,8 @@ function SeasonFooter({ entry, canEdit, busy, error, noteCount, onRegenerate }) 
         style: { fontSize: 12, lineHeight: 1.55, color: hasNotes ? INK_2 : INK_3 }
       }, hasNotes
         ? `${aiModelLabel(currentAIModel())} will write a new reading to replace this one, and your ${noteCount === 1 ? "note on it" : `${noteCount} notes on it`} won't be kept.`
-        : `${aiModelLabel(currentAIModel())} will write a new reading to replace this one.`)
+        : `${aiModelLabel(currentAIModel())} will write a new reading to replace this one.`),
+      React.createElement(SeasonModelLine, { lead: "", disabled: busy })
     )
   );
 }
@@ -8955,6 +9162,9 @@ function SeasonsPanel({
         React.createElement("div", { style: { fontSize: 12, lineHeight: 1.5, color: INK_2, marginBottom: 0 } },
           "Sign in to read seasons.")
       ),
+
+      aiReady && canEdit && seasons.length > 0 && React.createElement("div", { style: { marginBottom: 12 } },
+        React.createElement(SeasonModelLine, { disabled: Boolean(busyId) })),
 
       seasons.length === 0 && React.createElement("div", {
         style: { fontSize: 13, lineHeight: 1.6, color: MUTED, padding: "8px 0" }
@@ -11600,32 +11810,49 @@ function SettingsRow({ label, detail, onClick, danger, chevron = true, detailTon
     strokeWidth: "2", strokeLinecap: "round", strokeLinejoin: "round", style: { flexShrink: 0 }, "aria-hidden": "true"
   }, /*#__PURE__*/React.createElement("path", { d: "M9 6l6 6-6 6" })));
 }
-// The model every AI feature uses. A plain menu that saves the moment it
-// changes. "Other…" takes any name from Google's list, for models newer than
-// this menu. After saving, one tiny request checks the model answers; the
-// row only says anything if it doesn't, so a retired or mistyped model shows
-// up here rather than in the middle of a season reading.
+// The model every AI feature uses. "Recommended" follows the model named in
+// Firebase Remote Config, so a better model reaches every device when it's
+// changed in the Firebase console, with no app update. "Other…" pins any
+// model by name instead. After a change, one tiny request checks the model
+// answers; the row only says anything if it doesn't, so a retired or mistyped
+// model shows up here rather than in the middle of a season reading.
 const OTHER_MODEL = "__other__";
+const RECOMMENDED_MODEL = "__recommended__";
 
 function SettingsModelRow() {
-  const [model, setModel] = useState(currentAIModel);
+  useAIModel();
+  const pinned = pinnedAIModel();
   const [other, setOther] = useState(false);
   const [typed, setTyped] = useState("");
   const [problem, setProblem] = useState(null);
-  const listed = AI_MODEL_CHOICES.some(c => c.id === model);
+  const recommended = recommendedAIModel();
+  const model = pinned || recommended;
+  const source = pinned
+    ? "your pick"
+    : remoteModel.value
+      ? "recommended, from Firebase"
+      : remoteModel.state === "loading" ? "checking Firebase\u2026" : "fallback";
 
-  function choose(id) {
-    const m = String(id || "").trim().replace(/^models\//, "");
-    if (!m) return;
-    saveAIModel(m);
-    setModel(currentAIModel());
-    setOther(false);
-    setTyped("");
+  function check(m) {
     setProblem(null);
     if (!cloud.user) return;
     checkAIModel(m).catch(err => {
       if (currentAIModel() === m) setProblem(String((err && err.message) || "That model didn't answer."));
     });
+  }
+  function choose(id) {
+    const m = String(id || "").trim().replace(/^models\//, "");
+    if (!m) return;
+    saveAIModel(m);
+    setOther(false);
+    setTyped("");
+    check(m);
+  }
+  function follow() {
+    saveAIModel("");
+    setOther(false);
+    setTyped("");
+    check(recommendedAIModel());
   }
 
   const quiet = { fontSize: 12, lineHeight: 1.5, color: INK_2, padding: "0 2px" };
@@ -11643,7 +11870,7 @@ function SettingsModelRow() {
         React.createElement("span", {
           className: "settings-model-name",
           style: { fontSize: 12, color: INK_3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }
-        }, aiModelLabel(model))),
+        }, `${aiModelLabel(model)} \u00b7 ${source}`)),
       React.createElement("svg", {
         width: "14", height: "14", viewBox: "0 0 24 24", fill: "none", stroke: MUTED, strokeWidth: "2",
         strokeLinecap: "round", strokeLinejoin: "round", style: { flexShrink: 0 }, "aria-hidden": "true"
@@ -11653,15 +11880,16 @@ function SettingsModelRow() {
       React.createElement("select", {
         className: "settings-model-select",
         "aria-label": "AI model",
-        value: other ? OTHER_MODEL : model,
+        value: other ? OTHER_MODEL : pinned || RECOMMENDED_MODEL,
         onChange: e => {
           if (e.target.value === OTHER_MODEL) { setOther(true); setProblem(null); }
+          else if (e.target.value === RECOMMENDED_MODEL) follow();
           else choose(e.target.value);
         },
         style: { position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0, cursor: "pointer", fontSize: 16 }
       },
-        AI_MODEL_CHOICES.map(c => React.createElement("option", { key: c.id, value: c.id }, `${c.label} (${c.tag})`)),
-        !listed && React.createElement("option", { key: model, value: model }, model),
+        React.createElement("option", { value: RECOMMENDED_MODEL }, `Recommended (${aiModelLabel(recommended)})`),
+        pinned && React.createElement("option", { key: pinned, value: pinned }, aiModelLabel(pinned)),
         React.createElement("option", { value: OTHER_MODEL }, "Other\u2026"))
     ),
     other && React.createElement("div", { style: { display: "flex", gap: 6 } },
@@ -11694,7 +11922,7 @@ function SettingsModelRow() {
         }
       }, "Save")),
     problem && React.createElement("div", { className: "settings-model-problem", style: quiet }, problem),
-    // Google's own list, for a model newer than the menu ("Other…").
+    // Google's own list of model names, for "Other…" or for Remote Config.
     React.createElement("a", {
       className: "settings-model-link",
       href: AI_MODELS_PAGE, target: "_blank", rel: "noopener noreferrer",
@@ -14682,7 +14910,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v11.15.10";
+  const APP_VERSION = "v11.29.2";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
