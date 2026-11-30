@@ -456,6 +456,10 @@ const K = {
   // panel. Syncs, so every device uses the same one. Shares the `planner:ai`
   // prefix, which keeps it out of exports: a backup shouldn't change the model.
   aiModel: "planner:aiModelName",
+  // The two models offered in Settings, most capable first, each with a short
+  // description. Written by "Check for updates"; absent means the built-in
+  // pair. Syncs, and stays out of exports with the model.
+  aiModelList: "planner:aiModelList",
   // Which pillar palette is showing (Settings > Look). Syncs, so every device
   // paints the same week; absent means the default. Kept out of backups, like
   // the model: a restore shouldn't repaint the planner.
@@ -6729,16 +6733,29 @@ const firebaseGeminiProvider = {
       { method: "POST", headers, body }, { timeoutMs, signal });
     let used = model;
     let res;
+    // 404: Google no longer knows the model (retired). 503/529: it's busy, even
+    // after aiFetch's own retries. Either way, rather than fail a Waypoint,
+    // ask the other model on offer, then the Flash alias, and record which one
+    // wrote it (`lastModel`).
+    const passOn = err => fallback && (err.status === 404 || AI_OVERLOAD_STATUSES.indexOf(err.status) !== -1);
     try {
       res = await ask(model);
     } catch (err) {
-      // 404 means Google no longer knows the model: retired, or a typo in the
-      // Firebase console. Rather than fail a season reading over it, ask the
-      // safety-net model, and say which one wrote it (`lastModel`).
-      if (!fallback || err.status !== 404 || model === AI_FALLBACK_MODEL) throw err;
-      console.warn(`Model ${model} not found; using ${AI_FALLBACK_MODEL}`);
-      used = AI_FALLBACK_MODEL;
-      res = await ask(used);
+      if (!passOn(err)) throw err;
+      let lastErr = err;
+      for (const next of aiBackupsFor(model)) {
+        try {
+          console.warn(`Model ${model} unavailable (${err.status}); trying ${next}`);
+          res = await ask(next);
+          used = next;
+          lastErr = null;
+          break;
+        } catch (e2) {
+          lastErr = e2;
+          if (!passOn(e2)) break;
+        }
+      }
+      if (lastErr) throw lastErr;
     }
     this.lastModel = used;
     this.lastResponse = res;
@@ -6747,18 +6764,20 @@ const firebaseGeminiProvider = {
   }
 };
 
-// The model. AI_DEFAULT_MODEL is the one every AI feature uses unless you pick
-// another in Settings. Naming it here is fine because it doesn't have to be
-// kept up to date by hand: "Check for updates" in Settings finds a better one
-// when Google releases it and offers it to you, and if Google ever retires
-// this one, `complete` switches to AI_FALLBACK_MODEL by itself and says so.
+// The models. Settings offers two: the most capable, and a backup that is
+// nearly as good and faster. ILM uses the first unless you pick the other.
+// The pair below is only where a new install starts: "Check for updates"
+// reads Google's list and replaces it, names and descriptions both, so
+// nothing here needs updating by hand. If the model in use is busy or has
+// been retired, `complete` asks the other one, then AI_FALLBACK_MODEL, and
+// says which one wrote it.
 //
-// What decides the model, first match wins:
-//   1. A model you picked in Settings (synced, every device).
-//   2. AI_DEFAULT_MODEL.
-// AI_FALLBACK_MODEL is only the safety net for a retired model. It's Google's
-// `-latest` alias, which moves to each new Flash release by itself.
-const AI_DEFAULT_MODEL = "gemini-4-carbon";
+// AI_FALLBACK_MODEL is the last resort. It's Google's `-latest` alias, which
+// moves to each new Flash release by itself.
+const AI_DEFAULT_LIST = [
+  { id: "gemini-4-carbon", tag: "Most capable" },
+  { id: "gemini-4-neon", tag: "Nearly as capable, faster" }
+];
 const AI_FALLBACK_MODEL = "gemini-flash-latest";
 const AI_MODELS_PAGE = "https://firebase.google.com/docs/ai-logic/models";
 // The same page as plain text. Google's page reader failed on the full web
@@ -6777,8 +6796,31 @@ function useAIModel() {
   return currentAIModel();
 }
 
+// The two models on offer, from the last check or the built-in pair.
+function aiModelList() {
+  const saved = safeParse(db.readRaw(K.aiModelList) || "", null);
+  const ok = Array.isArray(saved) && saved.length === 2 &&
+    saved.every(m => m && typeof m.id === "string" && MODEL_ID_PATTERN.test(m.id)) && saved[0].id !== saved[1].id;
+  return ok ? saved.map(m => ({ id: m.id, tag: String(m.tag || "").slice(0, 40) })) : AI_DEFAULT_LIST;
+}
+function saveAIModelList(list) {
+  db.writeRaw(K.aiModelList, JSON.stringify(list.map(m => ({ id: m.id, tag: m.tag }))));
+  notifyAIModel();
+}
+// The most capable model on offer: what ILM uses until you pick the other.
 function recommendedAIModel() {
-  return AI_DEFAULT_MODEL;
+  return aiModelList()[0].id;
+}
+// The short description for a model on offer ("Most capable"), if it's one.
+function aiModelTag(id) {
+  const m = aiModelList().find(x => x.id === id);
+  return m ? m.tag : "";
+}
+// What to ask when `model` is busy or retired: the other model on offer,
+// then the last-resort Flash alias.
+function aiBackupsFor(model) {
+  const others = aiModelList().map(m => m.id).filter(id => id !== model);
+  return [...others, AI_FALLBACK_MODEL].filter((id, i, a) => id !== model && a.indexOf(id) === i);
 }
 
 // A readable name from the model's ID, so nothing here goes stale:
@@ -6838,21 +6880,24 @@ function saveAIModel(model) {
 const MODEL_ID_PATTERN = /^gemini-[a-z0-9][a-z0-9.\-]*$/;
 const MODEL_ID_UNSUITABLE = /(image|tts|live|audio|embed|preview|exp|latest|banana|vision)/;
 
-function buildModelCheckPrompt(current) {
+function buildModelCheckPrompt(currentList) {
   return [
     `Read this page: ${AI_MODELS_PAGE_TEXT}`,
     "",
-    "It lists the Gemini models available through Firebase AI Logic. Choose the single model best suited to writing a long, thoughtful, personal reflection on three months of someone's life: careful reasoning and good writing matter far more than speed or cost.",
+    "It lists the Gemini models available through Firebase AI Logic. The app uses them to write long, thoughtful, personal reflections on someone's life: careful reasoning and good writing matter most.",
     "",
-    "The model must:",
+    "Choose two models. Each must:",
     "- be listed as Stable (not preview or experimental, and not a -latest alias);",
     "- be a general-use text model (not image, text-to-speech, Live, audio or embedding);",
     "- have no shutdown or retirement date listed.",
-    "Among those, prefer the one the page describes as the most capable or strongest at reasoning.",
     "",
-    `The app currently uses: ${current}. If that is still the best choice, return it.`,
+    "\"best\": the most capable of those, preferring the one the page describes as strongest at reasoning.",
+    "\"backup\": a different model, nearly as capable but faster, to use when the best one is busy.",
+    "For each, a tag of at most four plain words saying why someone would pick it, such as \"Most capable\" or \"Nearly as capable, faster\".",
     "",
-    'Reply with only a JSON object, no other text: {"id": "exact model ID as written on the page", "why": "one short sentence on why it is the best choice"}'
+    `The app currently offers: ${currentList.map(m => m.id).join(" and ")}. If those are still the right two, return them.`,
+    "",
+    'Reply with only a JSON object, no other text: {"best": {"id": "exact model ID as written on the page", "tag": "..."}, "backup": {"id": "...", "tag": "..."}}'
   ].join("\n");
 }
 
@@ -6861,10 +6906,16 @@ function parseModelCheck(raw) {
   const a = s.indexOf("{"), b = s.lastIndexOf("}");
   if (a === -1 || b <= a) return null;
   const obj = safeParse(s.slice(a, b + 1), null);
-  if (!obj || typeof obj.id !== "string") return null;
-  const id = obj.id.trim().replace(/^models\//, "").toLowerCase();
-  if (!MODEL_ID_PATTERN.test(id) || MODEL_ID_UNSUITABLE.test(id)) return null;
-  return { id, why: String(obj.why || "").trim().slice(0, 240) };
+  const one = m => {
+    if (!m || typeof m.id !== "string") return null;
+    const id = m.id.trim().replace(/^models\//, "").toLowerCase();
+    if (!MODEL_ID_PATTERN.test(id) || MODEL_ID_UNSUITABLE.test(id)) return null;
+    const tag = String(m.tag || "").trim().replace(/[.\s]+$/, "").split(/\s+/).slice(0, 5).join(" ");
+    return { id, tag: tag ? tag.charAt(0).toUpperCase() + tag.slice(1) : "" };
+  };
+  const best = one(obj && obj.best), backup = one(obj && obj.backup);
+  if (!best || !backup || best.id === backup.id) return null;
+  return { best, backup };
 }
 
 // Did Gemini actually open Google's model list? Its reply says which pages it
@@ -6912,7 +6963,7 @@ async function findBestAIModel({ signal } = {}) {
   const current = currentAIModel();
   const ask = model => firebaseGeminiProvider.complete({
     model,
-    prompt: buildModelCheckPrompt(current),
+    prompt: buildModelCheckPrompt(aiModelList()),
     tools: [{ urlContext: {} }],
     // Reading the page and thinking it over both draw on this ceiling.
     maxTokens: 8000,
@@ -6943,20 +6994,28 @@ async function findBestAIModel({ signal } = {}) {
   }
   const found = parseModelCheck(raw);
   if (!found) throw new Error("Couldn't make sense of Google's model list just now. Try again later.");
+  const was = aiModelList();
   // Never step back a generation: an older model is never the better one.
-  const genNow = modelGeneration(current), genFound = modelGeneration(found.id);
+  const genNow = modelGeneration(was[0].id), genFound = modelGeneration(found.best.id);
   if (genNow != null && genFound != null && genFound < genNow) {
-    throw new Error(`Google's list pointed to ${aiModelLabel(found.id)}, which is older than ${aiModelLabel(current)}, so nothing changed.`);
+    throw new Error(`Google's list pointed to ${aiModelLabel(found.best.id)}, which is older than ${aiModelLabel(was[0].id)}, so nothing changed.`);
   }
-  if (found.id === current) return { kind: "same", model: current, why: found.why };
-  try {
-    await checkAIModel(found.id, { signal });
-  } catch (err) {
-    if (err && err.stopped) throw err;
-    throw new Error(`Found ${aiModelLabel(found.id)}, but it didn't answer a test, so ILM is staying with ${aiModelLabel(current)}.`);
+  const same = found.best.id === was[0].id && found.backup.id === was[1].id;
+  // Each new model must answer a one-word test before it's offered.
+  for (const m of [found.best, found.backup]) {
+    if (was.some(w => w.id === m.id)) continue;
+    try { await checkAIModel(m.id, { signal }); }
+    catch (err) {
+      if (err && err.stopped) throw err;
+      throw new Error(`Found ${aiModelLabel(m.id)}, but it didn't answer a test, so nothing changed.`);
+    }
   }
-  // Only an offer: nothing changes until you choose to use it.
-  return { kind: "found", model: found.id, previous: current, why: found.why };
+  // Your selection stays as it was: if you were simply using the first model,
+  // that choice is kept by name, so a new model is offered, not switched to.
+  const using = currentAIModel();
+  if (!same && !pinnedAIModel()) saveAIModel(using);
+  saveAIModelList([found.best, found.backup]);
+  return { kind: same ? "same" : "updated", list: [found.best, found.backup], using };
 }
 
 // `ready` is the question every AI-backed feature actually wants answered:
@@ -11873,23 +11932,24 @@ function SettingsRow({ label, detail, onClick, danger, chevron = true, detailTon
     strokeWidth: "2", strokeLinecap: "round", strokeLinejoin: "round", style: { flexShrink: 0 }, "aria-hidden": "true"
   }, /*#__PURE__*/React.createElement("path", { d: "M9 6l6 6-6 6" })));
 }
-// The model every AI feature uses. The menu offers the default, a newer model
-// if you've chosen one from an update, and "Check for updates",
-// which asks Google's list for something better and offers it: nothing
-// changes until you choose "Use". After any change, one tiny request checks
-// the model answers; the row only says anything if it doesn't.
-const DEFAULT_MODEL_OPTION = "__default__";
+// The model every AI feature uses. The menu offers the two models on offer,
+// each with a few words on why you'd pick it, and "Check for updates", which
+// refreshes that pair from Google's list. Checking never changes which model
+// you use: a new one is offered in the menu, and you pick it if you want it.
+// After you pick, one tiny request checks the model answers; the row only
+// says anything if it doesn't.
 const CHECK_MODEL_OPTION = "__check__";
 
 function SettingsModelRow() {
   useAIModel();
-  // A pin that names the default is the same as no pin.
-  const pinned = pinnedAIModel() === AI_DEFAULT_MODEL ? "" : pinnedAIModel();
+  const list = aiModelList();
+  const model = currentAIModel();
+  const listed = list.some(m => m.id === model);
   const [problem, setProblem] = useState(null);
   const [checking, setChecking] = useState(false);
-  const [offer, setOffer] = useState(null); // { kind, text, model? }
+  const [result, setResult] = useState(null); // { kind, text, details? }
   const stopRef = useRef(null);
-  const model = pinned || AI_DEFAULT_MODEL;
+  const named = id => aiModelTag(id) ? `${aiModelLabel(id)} \u00b7 ${aiModelTag(id)}` : aiModelLabel(id);
 
   function test(m) {
     setProblem(null);
@@ -11898,28 +11958,39 @@ function SettingsModelRow() {
       if (currentAIModel() === m) setProblem(String((err && err.message) || "That model didn't answer."));
     });
   }
-  // Saving the default clears the pin, so a later default reaches you too.
-  function use(id, { tested = false } = {}) {
-    const m = String(id || "").trim().replace(/^models\//, "");
+  function use(id) {
+    const m = String(id || "").trim();
     if (!m) return;
-    saveAIModel(m === AI_DEFAULT_MODEL ? "" : m);
-    setOffer(null);
-    if (!tested) test(m);
+    // Picking the first model on offer clears the pick: you then follow
+    // whatever is first, until a check offers something new.
+    saveAIModel(m === list[0].id ? "" : m);
+    setResult(null);
+    test(m);
   }
   async function checkForUpdates() {
     setProblem(null);
-    setOffer(null);
-    if (!cloud.user) { setOffer({ kind: "failed", text: "Sign in to check for updates." }); return; }
+    setResult(null);
+    if (!cloud.user) { setResult({ kind: "failed", text: "Sign in to check for updates." }); return; }
     setChecking(true);
     const ctrl = new AbortController();
     stopRef.current = ctrl;
     try {
       const r = await findBestAIModel({ signal: ctrl.signal });
-      setOffer(r.kind === "same"
-        ? { kind: "same", text: `${aiModelLabel(r.model)} is still the best choice.` + (r.why ? ` ${r.why}` : "") }
-        : { kind: "found", model: r.model, text: `${aiModelLabel(r.model)} is newer than ${aiModelLabel(r.previous)}.` + (r.why ? ` ${r.why}` : "") });
+      const [best, backup] = r.list;
+      if (r.kind === "same") {
+        setResult({ kind: "same", text: `No changes. ${aiModelLabel(best.id)} and ${aiModelLabel(backup.id)} are still the best two.` });
+      } else {
+        const fresh = r.list.filter(m => m.id !== r.using);
+        setResult({
+          kind: "updated",
+          text: `Updated the menu: ${aiModelLabel(best.id)} (${best.tag.toLowerCase()}) and ${aiModelLabel(backup.id)} (${backup.tag.toLowerCase()}).` +
+            (fresh.length && r.list.every(m => m.id !== r.using)
+              ? ` You're still using ${aiModelLabel(r.using)}; pick one above to switch.`
+              : fresh.length ? ` You're still using ${aiModelLabel(r.using)}.` : "")
+        });
+      }
     } catch (err) {
-      if (!(err && err.stopped)) setOffer({ kind: "failed", text: String((err && err.message) || "Couldn't check just now."), details: err && err.details });
+      if (!(err && err.stopped)) setResult({ kind: "failed", text: String((err && err.message) || "Couldn't check just now."), details: err && err.details });
     } finally {
       stopRef.current = null;
       setChecking(false);
@@ -11927,11 +11998,7 @@ function SettingsModelRow() {
   }
 
   const quiet = { fontSize: 12, lineHeight: 1.5, color: INK_2, padding: "0 2px" };
-  const smallBtn = on => ({
-    border: `${PLAN_BORDER_W}px solid ${on ? ACCENT : NEUTRAL_OUTLINE}`, borderRadius: TILE_RADIUS,
-    background: "transparent", padding: "4px 10px", fontSize: 12, fontWeight: 600, fontFamily: "inherit",
-    color: on ? ACCENT : INK_3, cursor: "pointer"
-  });
+  const linkBtn = { background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 12, color: INK_3, textDecoration: "underline", textUnderlineOffset: 2, cursor: "pointer" };
   return React.createElement(React.Fragment, null,
     React.createElement("label", {
       className: "settings-model",
@@ -11946,30 +12013,30 @@ function SettingsModelRow() {
         React.createElement("span", {
           className: "settings-model-name",
           style: { fontSize: 12, color: INK_3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }
-        }, checking ? "Checking for updates\u2026" : aiModelLabel(model))),
+        }, checking ? "Checking for updates\u2026" : named(model))),
       React.createElement("svg", {
         width: "14", height: "14", viewBox: "0 0 24 24", fill: "none", stroke: MUTED, strokeWidth: "2",
         strokeLinecap: "round", strokeLinejoin: "round", style: { flexShrink: 0 }, "aria-hidden": "true"
       }, React.createElement("path", { d: "M6 9l6 6 6-6" })),
       // The native menu, stretched invisibly over the whole row: one tap
-      // anywhere opens the phone's or browser's own picker. "Other…" and
-      // "Check for updates" are actions; the menu goes back to the model
-      // in use after either.
+      // anywhere opens the phone's or browser's own picker. "Check for
+      // updates" is an action; the menu goes back to the model in use after.
       React.createElement("select", {
         className: "settings-model-select",
         "aria-label": "AI model",
-        value: pinned || DEFAULT_MODEL_OPTION,
+        value: model,
         disabled: checking,
         onChange: e => {
           const v = e.target.value;
           if (v === CHECK_MODEL_OPTION) checkForUpdates();
-          else if (v === DEFAULT_MODEL_OPTION) use(AI_DEFAULT_MODEL);
           else use(v);
         },
         style: { position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0, cursor: "pointer", fontSize: 16 }
       },
-        React.createElement("option", { value: DEFAULT_MODEL_OPTION }, aiModelLabel(AI_DEFAULT_MODEL)),
-        pinned && React.createElement("option", { key: pinned, value: pinned }, aiModelLabel(pinned)),
+        list.map(m => React.createElement("option", { key: m.id, value: m.id }, named(m.id))),
+        // A model you picked before a check replaced the pair stays here, so
+        // the menu can show it, until you pick something else.
+        !listed && React.createElement("option", { key: model, value: model }, aiModelLabel(model)),
         React.createElement("option", { value: CHECK_MODEL_OPTION }, "Check for updates\u2026"))
     ),
     problem && React.createElement("div", { className: "settings-model-problem", style: quiet }, problem),
@@ -11978,27 +12045,17 @@ function SettingsModelRow() {
       React.createElement("button", {
         className: "settings-model-stop",
         onClick: () => { if (stopRef.current) stopRef.current.abort(); },
-        style: { background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 12, color: INK_3, textDecoration: "underline", textUnderlineOffset: 2, cursor: "pointer" }
+        style: linkBtn
       }, "Stop")),
-    offer && React.createElement("div", {
-      className: "settings-model-offer",
-      style: { background: WASH, borderRadius: TILE_RADIUS, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 8 }
+    result && React.createElement("div", {
+      className: "settings-model-result",
+      style: { background: WASH, borderRadius: TILE_RADIUS, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 6 }
     },
-      React.createElement("div", { style: { fontSize: 12, lineHeight: 1.55, color: INK_2 } }, offer.text),
-      offer.kind === "found"
-        ? React.createElement("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } },
-            React.createElement("button", { className: "settings-model-use", onClick: () => use(offer.model, { tested: true }), style: smallBtn(true) },
-              `Use ${aiModelLabel(offer.model)}`),
-            React.createElement("button", { className: "settings-model-keep", onClick: () => setOffer(null), style: smallBtn(false) },
-              `Keep ${aiModelLabel(model)}`))
-        : React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
-          offer.details && React.createElement("details", { className: "settings-model-details", style: { fontSize: 11, lineHeight: 1.5, color: INK_3 } },
-            React.createElement("summary", { style: { cursor: "pointer" } }, "Details"),
-            React.createElement("div", { style: { marginTop: 4, userSelect: "text", wordBreak: "break-word" } }, offer.details)),
-          React.createElement("button", {
-            onClick: () => setOffer(null),
-            style: { alignSelf: "flex-start", background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 12, color: INK_3, textDecoration: "underline", textUnderlineOffset: 2, cursor: "pointer" }
-          }, "OK")))
+      React.createElement("div", { style: { fontSize: 12, lineHeight: 1.55, color: INK_2 } }, result.text),
+      result.details && React.createElement("details", { className: "settings-model-details", style: { fontSize: 11, lineHeight: 1.5, color: INK_3 } },
+        React.createElement("summary", { style: { cursor: "pointer" } }, "Details"),
+        React.createElement("div", { style: { marginTop: 4, userSelect: "text", wordBreak: "break-word" } }, result.details)),
+      React.createElement("button", { onClick: () => setResult(null), style: { ...linkBtn, alignSelf: "flex-start" } }, "OK"))
   );
 }
 
@@ -14979,7 +15036,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v11.29.9";
+  const APP_VERSION = "v11.30.1";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
