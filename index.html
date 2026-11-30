@@ -6599,8 +6599,67 @@ function activeSuggestionSource() {
 // ignoring the rest is right for every shape it sends.
 function parseGeminiText(json) {
   const parts = ((((json || {}).candidates || [])[0] || {}).content || {}).parts || [];
-  return parts.map(p => p.text || "").join("").trim();
+  // Thought summaries, if a model ever sends them, aren't the answer.
+  return parts.filter(p => !p.thought).map(p => p.text || "").join("").trim();
 }
+
+// Reads a streamed reply (server-sent events, one JSON chunk per "data:"
+// line) and puts it back together as one ordinary reply: the text joined,
+// and the last finish reason, page-reading record and usage kept. A stream
+// that goes quiet for `idleMs` is given up on, so it can't hang.
+async function readGeminiStream(res, ctrl, idleMs) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "", text = "", finishReason = null, urlMeta = null, usage = null, feedback = null;
+  let idle = null;
+  const arm = () => { clearTimeout(idle); if (idleMs) idle = setTimeout(() => ctrl.abort("idle"), idleMs); };
+  const take = line => {
+    const m = /^data:\s?(.*)$/.exec(line);
+    if (!m || !m[1].trim() || m[1].trim() === "[DONE]") return;
+    const chunk = safeParse(m[1], null);
+    if (!chunk) return;
+    if (chunk.error) {
+      const err = new Error(describeConnectionError(chunk.error.code || 0, chunk));
+      err.status = chunk.error.code || 0;
+      throw err;
+    }
+    const cand = (chunk.candidates || [])[0] || {};
+    for (const part of ((cand.content || {}).parts || [])) if (!part.thought && part.text) text += part.text;
+    if (cand.finishReason) finishReason = cand.finishReason;
+    if (cand.urlContextMetadata || cand.url_context_metadata) urlMeta = cand.urlContextMetadata || cand.url_context_metadata;
+    if (chunk.usageMetadata) usage = chunk.usageMetadata;
+    if (chunk.promptFeedback) feedback = chunk.promptFeedback;
+  };
+  try {
+    arm();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      arm();
+      buf += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf("\n")) !== -1) {
+        take(buf.slice(0, nl).replace(/\r$/, ""));
+        buf = buf.slice(nl + 1);
+      }
+    }
+    if (buf.trim()) take(buf.trim());
+  } finally {
+    clearTimeout(idle);
+  }
+  const cand = { content: { parts: [{ text }] } };
+  if (finishReason) cand.finishReason = finishReason;
+  if (urlMeta) cand.urlContextMetadata = urlMeta;
+  const out = { candidates: [cand] };
+  if (usage) out.usageMetadata = usage;
+  if (feedback) out.promptFeedback = feedback;
+  return out;
+}
+
+// How long a streamed reply may go without sending anything before ILM
+// stops waiting. Models think before they write, so the first words can take
+// a while; two minutes of silence is long past that.
+const AI_STREAM_IDLE_MS = 120000;
 
 // A response can fail in two ways that both arrive as unreadable text, and
 // they need different advice. Hitting the output ceiling is the app's fault
@@ -6666,7 +6725,7 @@ function describeConnectionError(status, body, { retried = false } = {}) {
 const AI_OVERLOAD_STATUSES = [503, 529];
 const AI_RETRY_DELAYS_MS = [2000, 6000];
 
-async function aiFetch(url, options, { onRetry, timeoutMs = 0, signal } = {}) {
+async function aiFetch(url, options, { onRetry, timeoutMs = 0, signal, stream = false } = {}) {
   for (let attempt = 0; ; attempt++) {
     let res, text;
     // A request that never answers would leave whatever is waiting on it
@@ -6681,10 +6740,16 @@ async function aiFetch(url, options, { onRetry, timeoutMs = 0, signal } = {}) {
     const timer = timeoutMs ? setTimeout(() => ctrl.abort("timeout"), timeoutMs) : null;
     try {
       res = await fetch(url, { ...options, signal: ctrl.signal });
+      // A streamed reply arrives in pieces as it's written, so the connection
+      // is never silent for long and doesn't get cut, however long the
+      // writing takes. Errors still come back whole.
+      if (stream && res.ok && res.body) return await readGeminiStream(res, ctrl, AI_STREAM_IDLE_MS);
       text = await res.text();
-    } catch {
+    } catch (err) {
       if (signal && signal.aborted) { const e = new Error("Stopped."); e.stopped = true; throw e; }
+      if (ctrl.signal.aborted && ctrl.signal.reason === "idle") throw new Error("Gemini stopped responding partway through. Try again.");
       if (ctrl.signal.aborted) throw new Error("Gemini took too long to answer. Try again later.");
+      if (err && err.status) throw err;
       throw new Error(describeConnectionError(0, null));
     } finally {
       if (timer) clearTimeout(timer);
@@ -6729,8 +6794,8 @@ const firebaseGeminiProvider = {
     const headers = await cloud.aiHeaders();
     const body = JSON.stringify(geminiBody({ system, prompt, maxTokens, wantJson, tools }));
     const ask = m => aiFetch(
-      `${FIREBASE_AI_URL}${encodeURIComponent(FIREBASE_CONFIG.projectId)}/models/${encodeURIComponent(m)}:generateContent`,
-      { method: "POST", headers, body }, { timeoutMs, signal });
+      `${FIREBASE_AI_URL}${encodeURIComponent(FIREBASE_CONFIG.projectId)}/models/${encodeURIComponent(m)}:streamGenerateContent?alt=sse`,
+      { method: "POST", headers, body }, { timeoutMs, signal, stream: true });
     let used = model;
     let res;
     // 404: Google no longer knows the model (retired). 503/529: it's busy, even
@@ -8016,9 +8081,9 @@ async function generateSeasonReading(season, { cats, goals, userName, store, mod
     // thinking to the same budget — at 4,096 a reasoning model would spend
     // the allowance working out what to say and get cut off mid-sentence.
     // 16,000 wasn't enough either: Gemini 4 Neon thought its way through it
-    // and ran out of room. 32,768 is the most Google allows these models
-    // without streaming.
-    maxTokens: 32768,
+    // and ran out of room. Replies are streamed, which lets these models go
+    // to 65,536.
+    maxTokens: 65536,
     json: true
   });
   const reading = parseSeasonJSON(raw, (cats || []).map(c => c.label));
@@ -15039,7 +15104,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v11.30.2";
+  const APP_VERSION = "v11.30.3";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
