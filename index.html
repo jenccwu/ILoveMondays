@@ -6876,8 +6876,14 @@ function saveAIModelList(list) {
 function recommendedAIModel() {
   return aiModelList()[0].id;
 }
+// Flash is always on offer too, after the pair. It's Google's `-latest`
+// alias, so it moves to each new Flash release by itself and never needs
+// checking. Fast, usually the least busy, and its writing can be as good.
+const AI_FLASH_OPTION = { id: AI_FALLBACK_MODEL, label: "Gemini Flash", tag: "Fastest, always the latest" };
+
 // The short description for a model on offer ("Most capable"), if it's one.
 function aiModelTag(id) {
+  if (id === AI_FLASH_OPTION.id) return AI_FLASH_OPTION.tag;
   const m = aiModelList().find(x => x.id === id);
   return m ? m.tag : "";
 }
@@ -12012,12 +12018,13 @@ function SettingsModelRow() {
   useAIModel();
   const list = aiModelList();
   const model = currentAIModel();
-  const listed = list.some(m => m.id === model);
+  const listed = model === AI_FLASH_OPTION.id || list.some(m => m.id === model);
   const [problem, setProblem] = useState(null);
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState(null); // { kind, text, details? }
   const stopRef = useRef(null);
-  const named = id => aiModelTag(id) ? `${aiModelLabel(id)} \u00b7 ${aiModelTag(id)}` : aiModelLabel(id);
+  const nameOf = id => id === AI_FLASH_OPTION.id ? AI_FLASH_OPTION.label : aiModelLabel(id);
+  const named = id => aiModelTag(id) ? `${nameOf(id)} \u00b7 ${aiModelTag(id)}` : nameOf(id);
 
   function test(m) {
     setProblem(null);
@@ -12102,6 +12109,7 @@ function SettingsModelRow() {
         style: { position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0, cursor: "pointer", fontSize: 16 }
       },
         list.map(m => React.createElement("option", { key: m.id, value: m.id }, named(m.id))),
+        React.createElement("option", { key: AI_FLASH_OPTION.id, value: AI_FLASH_OPTION.id }, named(AI_FLASH_OPTION.id)),
         // A model you picked before a check replaced the pair stays here, so
         // the menu can show it, until you pick something else.
         !listed && React.createElement("option", { key: model, value: model }, aiModelLabel(model)),
@@ -15104,7 +15112,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v11.30.3";
+  const APP_VERSION = "v11.30.4";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
