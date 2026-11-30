@@ -6707,6 +6707,7 @@ const firebaseGeminiProvider = {
   // The model that actually answered the last request. Usually the one asked
   // for; the safety-net model when the one asked for has been retired.
   lastModel: null,
+  lastResponse: null,
   async complete({ model, system, prompt, maxTokens = 4096, json: wantJson = false, allowTruncated = false, fallback = true, tools = null }) {
     const headers = await cloud.aiHeaders();
     const body = JSON.stringify(geminiBody({ system, prompt, maxTokens, wantJson, tools }));
@@ -6727,6 +6728,7 @@ const firebaseGeminiProvider = {
       res = await ask(used);
     }
     this.lastModel = used;
+    this.lastResponse = res;
     assertComplete(((res.candidates || [])[0] || {}).finishReason, parseGeminiText(res), { allowTruncated });
     return parseGeminiText(res);
   }
@@ -6889,6 +6891,27 @@ function parseModelCheck(raw) {
   return { id, why: String(obj.why || "").trim().slice(0, 240) };
 }
 
+// Did Gemini actually open Google's model list? Its reply says which pages it
+// read (urlContextMetadata). Without that, an answer is the model's own
+// memory, which is how a retired model got suggested.
+function readModelsPage(res) {
+  const cand = (((res || {}).candidates) || [])[0] || {};
+  const meta = cand.urlContextMetadata || cand.url_context_metadata || {};
+  const list = meta.urlMetadata || meta.url_metadata || [];
+  return list.some(u => {
+    const url = String(u.retrievedUrl || u.retrieved_url || "");
+    const status = String(u.urlRetrievalStatus || u.url_retrieval_status || "");
+    return url.includes("firebase.google.com/docs/ai-logic/models") && (!status || /SUCCESS/i.test(status));
+  });
+}
+
+// The generation number in a model ID: "gemini-4-carbon" is 4,
+// "gemini-2.5-pro" is 2.5. Null for an alias such as "gemini-flash-latest".
+function modelGeneration(id) {
+  const m = /^gemini-(\d+(?:\.\d+)?)/.exec(String(id || ""));
+  return m ? Number(m[1]) : null;
+}
+
 async function findBestAIModel() {
   if (!cloud.user) throw new Error("Sign in to check for models.");
   const current = currentAIModel();
@@ -6910,8 +6933,16 @@ async function findBestAIModel() {
     if (current === AI_FALLBACK_MODEL) throw err;
     raw = await ask(AI_FALLBACK_MODEL);
   }
+  if (!readModelsPage(firebaseGeminiProvider.lastResponse)) {
+    throw new Error("Couldn't read Google's model list just now, so nothing changed. Try again later.");
+  }
   const found = parseModelCheck(raw);
   if (!found) throw new Error("Couldn't make sense of Google's model list just now. Try again later.");
+  // Never step back a generation: an older model is never the better one.
+  const genNow = modelGeneration(current), genFound = modelGeneration(found.id);
+  if (genNow != null && genFound != null && genFound < genNow) {
+    throw new Error(`Google's list pointed to ${aiModelLabel(found.id)}, which is older than ${aiModelLabel(current)}, so nothing changed.`);
+  }
   const previousPin = pinnedAIModel();
   if (found.id === current) return { kind: "same", model: current, why: found.why };
   try {
@@ -7976,6 +8007,16 @@ function useSeasonsStore(canEdit) {
     save(entry) {
       return commit({ ...state, readings: { ...(state.readings || {}), [entry.id]: entry } });
     },
+    // A new Waypoint for the same span. The one it replaces is kept, notes and
+    // all, under `versions` (oldest first), so writing again never loses what
+    // you wrote back. Older versions are read-only.
+    replace(entry) {
+      const cur = (state.readings || {})[entry.id];
+      if (!cur) return commit({ ...state, readings: { ...(state.readings || {}), [entry.id]: entry } });
+      const { versions: earlier = [], ...archived } = cur;
+      const next = { ...entry, versions: [...earlier, archived] };
+      return commit({ ...state, readings: { ...(state.readings || {}), [entry.id]: next } });
+    },
     remove(id) {
       const next = { ...(state.readings || {}) };
       delete next[id];
@@ -8565,7 +8606,7 @@ function SeasonActions({ entry, cats, canEdit, busy, error, note, onSuggest, onA
     !actions && React.createElement("div", { style: { maxWidth: "38em" } },
       React.createElement("div", { style: { fontSize: 13, lineHeight: 1.6, color: INK_2, marginBottom: 10 } },
         answered
-          ? "Ideas from the reading and your notes."
+          ? "Ideas from this Waypoint and your notes."
           : "Answer a question above first for better ideas."),
       canEdit && aiReady && React.createElement("button", {
         onClick: onSuggest,
@@ -8666,7 +8707,14 @@ function SeasonActions({ entry, cats, canEdit, busy, error, note, onSuggest, onA
 // is the wrong shape for something meant to be sat down with. Opening it takes
 // over the screen because that is what reading it asks for.
 // ---------------------------------------------------------------------------
-function SeasonReading({ entry, cats, goalFor, canEdit, onClose, onNote, onPillarPurpose, onPillarTarget, onPillarRename, onRegenerate, busy, error, aiReady, actionsBusy, actionsError, onSuggestActions, onApplyAction, onDismissAction, onEditAction, onRepillarAction, onAddOwnAction, actionsNote }) {
+function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, onOpenSettings, onClose, onNote, onPillarPurpose, onPillarTarget, onPillarRename, onRegenerate, busy, error, aiReady, actionsBusy, actionsError, onSuggestActions, onApplyAction, onDismissAction, onEditAction, onRepillarAction, onAddOwnAction, actionsNote }) {
+  // Earlier versions are kept when a Waypoint is written again. Choosing one
+  // shows it in place of the latest, read-only, notes included.
+  const [viewing, setViewing] = useState(null);
+  useEffect(() => { setViewing(null); }, [latest.generatedAt]);
+  const earlier = latest.versions || [];
+  const entry = viewing != null && earlier[viewing] ? earlier[viewing] : latest;
+  const canEdit = canEditLatest && entry === latest;
   const r = entry.reading || {};
   // A sneak peek is a draft of a season that hasn't happened yet. It is drained
   // of colour and of every place to write back: answering an insight is the
@@ -8716,7 +8764,7 @@ function SeasonReading({ entry, cats, goalFor, canEdit, onClose, onNote, onPilla
           React.createElement("div", { style: { minWidth: 0 } },
             React.createElement("div", {
               style: { fontSize: 10, fontWeight: 700, letterSpacing: "0.14em", textTransform: "uppercase", color: ACCENT, marginBottom: 4 }
-            }, partial ? "Seasons \u00b7 Sneak peek" : "Seasons"),
+            }, partial ? "Waypoint \u00b7 Sneak peek" : "Waypoint"),
             React.createElement("div", {
               style: { fontSize: 22, fontWeight: 700, color: INK, lineHeight: 1.15, marginBottom: 5 }
             }, entry.label),
@@ -8733,6 +8781,21 @@ function SeasonReading({ entry, cats, goalFor, canEdit, onClose, onNote, onPilla
       React.createElement("div", {
         style: { flex: 1, overflowY: "auto", padding: "24px 30px 26px" }
       },
+        entry !== latest && React.createElement("div", {
+          className: "waypoint-earlier-banner",
+          style: {
+            background: WASH, borderRadius: TILE_RADIUS, padding: "10px 13px", marginBottom: 20,
+            maxWidth: "38em", fontSize: 13, lineHeight: 1.6, color: INK_2
+          }
+        },
+          React.createElement("span", { style: { fontWeight: 700 } }, "An earlier version. "),
+          `Written ${fmtShortDate(String(entry.generatedAt || "").slice(0, 10))}${entry.model ? ` by ${aiModelLabel(entry.model)}` : ""}. Your notes on it are kept here. `,
+          React.createElement("button", {
+            className: "waypoint-back-latest",
+            onClick: () => setViewing(null),
+            style: { background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 13, fontWeight: 600, color: ACCENT, textDecoration: "underline", textUnderlineOffset: 3, cursor: "pointer" }
+          }, "Back to the latest")),
+
         // Said once, at the top, before anything it qualifies. Dashed rather
         // than tinted: this is the one block in a grey reading that has to
         // look unfinished on purpose.
@@ -8767,7 +8830,7 @@ function SeasonReading({ entry, cats, goalFor, canEdit, onClose, onNote, onPilla
         },
           React.createElement("div", {
             style: { fontSize: 10, fontWeight: 700, letterSpacing: "0.14em", textTransform: "uppercase", color: ACCENT, marginBottom: 7 }
-          }, "The season, briefly"),
+          }, "Briefly"),
           React.createElement("div", {
             style: { fontSize: 16, fontWeight: 400, color: INK, lineHeight: 1.7, maxWidth: "34em" }
           }, r.headline)
@@ -8777,7 +8840,7 @@ function SeasonReading({ entry, cats, goalFor, canEdit, onClose, onNote, onPilla
         // tinted block above it stays the only thing on the page asking to be
         // stopped on.
         r.carryover && React.createElement("div", { style: { marginBottom: 24 } },
-          React.createElement("div", { style: { ...SIDEBAR_SECTION_LABEL, margin: "0 0 5px" } }, "Since last season"),
+          React.createElement("div", { style: { ...SIDEBAR_SECTION_LABEL, margin: "0 0 5px" } }, "Since your last Waypoint"),
           React.createElement("div", {
             style: { fontSize: 13, lineHeight: 1.65, color: INK_2, maxWidth: "38em" }
           }, r.carryover)
@@ -8953,11 +9016,16 @@ function SeasonReading({ entry, cats, goalFor, canEdit, onClose, onNote, onPilla
       ),
       React.createElement(SeasonFooter, {
         entry,
+        latest,
+        earlier,
+        viewing,
+        onView: setViewing,
         canEdit,
         busy,
         error,
         noteCount,
-        onRegenerate
+        onRegenerate,
+        onOpenSettings
       })
     )
   );
@@ -8973,12 +9041,11 @@ function SeasonReading({ entry, cats, goalFor, canEdit, onClose, onNote, onPilla
 // reader makes here — ask a different model — which always starts fresh, and
 // says so before anything is replaced.
 // ---------------------------------------------------------------------------
-// Which model will write the reading, said before it's written, with a way
-// to find a better one first. "Check for updated models" asks Gemini to read
-// Google's list (see findBestAIModel); a better model is tested, then used,
-// and the switch can be undone right there.
-function SeasonModelLine({ lead = "Readings are written by", disabled = false }) {
-  const model = useAIModel();
+// "Check for updated models", shown in Settings beside the model menu.
+// findBestAIModel asks Gemini to read Google's list; a better model is
+// tested, then used, and the switch can be undone right there.
+function ModelCheck({ disabled = false }) {
+  useAIModel();
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState(null); // { kind, text, undo? }
 
@@ -9005,37 +9072,65 @@ function SeasonModelLine({ lead = "Readings are written by", disabled = false })
   }
 
   const link = on => ({
-    background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 11, fontWeight: 600,
-    color: on ? INK_3 : FAINT, textDecoration: "underline", textUnderlineOffset: 3,
-    textDecorationColor: on ? HAIRLINE : "transparent", cursor: on ? "pointer" : "default"
+    background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 12,
+    color: on ? INK_3 : FAINT, textDecoration: "underline", textUnderlineOffset: 2,
+    cursor: on ? "pointer" : "default"
   });
-  return React.createElement("div", { className: "season-model-line", style: { display: "flex", flexDirection: "column", gap: 4 } },
-    React.createElement("div", { style: { fontSize: 11, lineHeight: 1.5, color: MUTED, display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "0 6px" } },
-      lead && React.createElement("span", null, `${lead} `, React.createElement("span", { style: { color: INK_2, fontWeight: 600 } }, aiModelLabel(model))),
-      lead && React.createElement("span", { "aria-hidden": "true" }, "\u00b7"),
+  return React.createElement("div", { className: "model-check", style: { display: "flex", flexDirection: "column", gap: 4, padding: "0 2px" } },
+    React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: "0 14px", alignItems: "baseline" } },
       React.createElement("button", {
-        className: "season-model-check",
+        className: "model-check-btn",
         onClick: check,
         disabled: checking || disabled,
         style: link(!checking && !disabled)
-      }, checking ? "Checking Google\u2019s model list\u2026" : "Check for updated models")),
+      }, checking ? "Checking Google\u2019s model list\u2026" : "Check for updated models"),
+      // Google's own list of model names, for "Other…" or for Remote Config.
+      React.createElement("a", {
+        className: "settings-model-link",
+        href: AI_MODELS_PAGE, target: "_blank", rel: "noopener noreferrer",
+        style: { ...link(true) }
+      }, "Latest models")),
     result && React.createElement("div", {
-      className: "season-model-result",
-      style: { fontSize: 11, lineHeight: 1.5, color: result.kind === "failed" ? INK_2 : INK_3 }
+      className: "model-check-result",
+      style: { fontSize: 12, lineHeight: 1.5, color: result.kind === "failed" ? INK_2 : INK_3 }
     },
       result.text,
       result.undo && React.createElement(React.Fragment, null, " ",
-        React.createElement("button", { className: "season-model-undo", onClick: result.undo, style: link(true) }, "Undo")))
+        React.createElement("button", { className: "model-check-undo", onClick: result.undo, style: link(true) }, "Undo")))
   );
 }
 
-function SeasonFooter({ entry, canEdit, busy, error, noteCount, onRegenerate }) {
+// Which model Waypoints use, named where you write one. Choosing a model
+// happens in Settings only; this links there.
+function AIModelNote({ onOpenSettings, style, linkOnly = false }) {
+  const model = useAIModel();
+  return React.createElement("div", { className: "ai-model-note", style: { fontSize: 11, lineHeight: 1.5, color: MUTED, ...(style || {}) } },
+    !linkOnly && React.createElement("div", null, "Using ", React.createElement("span", { style: { color: INK_2, fontWeight: 600 } }, aiModelLabel(model))),
+    onOpenSettings && React.createElement("button", {
+      className: "ai-model-settings-link",
+      onClick: onOpenSettings,
+      style: {
+        background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 11, color: MUTED,
+        textDecoration: "underline", textUnderlineOffset: 3, textDecorationColor: HAIRLINE, cursor: "pointer"
+      }
+    }, "Change model in Settings"));
+}
+
+// ---------------------------------------------------------------------------
+// SeasonFooter
+//
+// Who wrote this Waypoint and when, a way to write it again, and the earlier
+// versions. Writing again never replaces anything: the current version and
+// its notes are kept, and the new one is given those notes to work from.
+// ---------------------------------------------------------------------------
+function SeasonFooter({ entry, latest, earlier, viewing, onView, canEdit, busy, error, noteCount, onRegenerate, onOpenSettings }) {
   useAIModel();
   const [choosing, setChoosing] = useState(false);
-  const hasNotes = noteCount > 0;
+  const [listing, setListing] = useState(false);
   const written = fmtShortDate(String(entry.generatedAt || "").slice(0, 10));
-  // A new reading arriving means the choice was made; fold the chooser away.
-  useEffect(() => { setChoosing(false); }, [entry.generatedAt]);
+  // A new version arriving means the choice was made; fold the chooser away.
+  useEffect(() => { setChoosing(false); setListing(false); }, [latest.generatedAt]);
+  const versions = earlier || [];
 
   const quietBtn = {
     background: "none",
@@ -9046,6 +9141,21 @@ function SeasonFooter({ entry, canEdit, busy, error, noteCount, onRegenerate }) 
     fontWeight: 600,
     color: busy ? FAINT : INK_3,
     cursor: busy ? "default" : "pointer"
+  };
+  const notesOf = v => Object.keys(v.notes || {}).filter(k => String((v.notes || {})[k] || "").trim()).length;
+  const row = (v, i, label) => {
+    const on = i === viewing;
+    const n = notesOf(v);
+    return React.createElement("button", {
+      key: label,
+      className: "waypoint-version",
+      onClick: () => onView(i),
+      style: {
+        display: "block", width: "100%", textAlign: "left", background: on ? WASH : "none", border: "none",
+        borderRadius: TILE_RADIUS, padding: "5px 8px", fontFamily: "inherit", fontSize: 12, lineHeight: 1.5,
+        color: on ? INK : INK_2, fontWeight: on ? 600 : 400, cursor: "pointer"
+      }
+    }, `${fmtShortDate(String(v.generatedAt || "").slice(0, 10))}${v.model ? ` \u00b7 ${aiModelLabel(v.model)}` : ""} \u00b7 ${n === 1 ? "1 note" : `${n} notes`}${i == null ? " \u00b7 latest" : ""}`);
   };
 
   return React.createElement("div", {
@@ -9063,15 +9173,29 @@ function SeasonFooter({ entry, canEdit, busy, error, noteCount, onRegenerate }) 
       style: { background: WASH, borderRadius: TILE_RADIUS, padding: "8px 10px", fontSize: 12, lineHeight: 1.5, color: INK_2 }
     }, error),
 
-    React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 } },
+    React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" } },
       React.createElement("div", { style: { fontSize: 11, color: MUTED } },
-        entry.model ? `Written ${written} by ${aiModelLabel(entry.model)}` : `Written ${written}`),
+        entry.model ? `Written ${written} by ${aiModelLabel(entry.model)}` : `Written ${written}`,
+        versions.length > 0 && React.createElement(React.Fragment, null, " \u00b7 ",
+          React.createElement("button", {
+            className: "waypoint-versions-toggle",
+            onClick: () => setListing(v => !v),
+            style: { ...quietBtn, fontSize: 11, fontWeight: 400, color: MUTED, textDecoration: "underline", textUnderlineOffset: 3, cursor: "pointer" }
+          }, `Earlier versions (${versions.length})`))),
       canEdit && !choosing && React.createElement("button", {
+        className: "waypoint-write-again",
         onClick: () => setChoosing(true),
         disabled: busy,
         style: quietBtn
-      }, busy ? "Writing a new reading\u2026" : "Read again")
+      }, busy ? "Writing a new version\u2026" : "Write again")
     ),
+
+    listing && versions.length > 0 && React.createElement("div", {
+      className: "waypoint-versions",
+      style: { display: "flex", flexDirection: "column", gap: 2 }
+    },
+      row(latest, null, "latest"),
+      versions.map((v, i) => i).reverse().map(i => row(versions[i], i, `v${i}`))),
 
     canEdit && choosing && React.createElement("div", {
       style: {
@@ -9083,10 +9207,16 @@ function SeasonFooter({ entry, canEdit, busy, error, noteCount, onRegenerate }) 
         gap: 8
       }
     },
+      React.createElement("div", {
+        className: "season-reread-warning",
+        style: { fontSize: 12, lineHeight: 1.55, color: INK_2 }
+      }, noteCount > 0
+        ? `${aiModelLabel(currentAIModel())} will write a new version. This one and your ${noteCount === 1 ? "note" : `${noteCount} notes`} are kept, and the new version will take ${noteCount === 1 ? "it" : "them"} into account.`
+        : `${aiModelLabel(currentAIModel())} will write a new version. This one is kept.`),
       React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
         React.createElement("button", {
           className: "season-reread",
-          onClick: () => onRegenerate({ model: currentAIModel(), fresh: true }),
+          onClick: () => onRegenerate({ model: currentAIModel() }),
           disabled: busy,
           style: {
             border: `${PLAN_BORDER_W}px solid ${ACCENT}`,
@@ -9099,25 +9229,14 @@ function SeasonFooter({ entry, canEdit, busy, error, noteCount, onRegenerate }) 
             color: busy ? FAINT : ACCENT,
             cursor: busy ? "default" : "pointer"
           }
-        }, busy ? "Writing\u2026" : hasNotes ? "Read again without my notes" : "Read again"),
+        }, busy ? "Writing\u2026" : "Write a new version"),
         React.createElement("button", {
           onClick: () => setChoosing(false),
           disabled: busy,
           style: { ...quietBtn, color: MUTED }
         }, "Cancel")
       ),
-
-      // A second model reading the season fresh is the point of this control.
-      // Handing it notes written against a different reading made the new one
-      // argue with a text the reader could no longer see, so notes stay
-      // behind, and the reader is told before, not after.
-      React.createElement("div", {
-        className: "season-reread-warning",
-        style: { fontSize: 12, lineHeight: 1.55, color: hasNotes ? INK_2 : INK_3 }
-      }, hasNotes
-        ? `${aiModelLabel(currentAIModel())} will write a new reading to replace this one, and your ${noteCount === 1 ? "note on it" : `${noteCount} notes on it`} won't be kept.`
-        : `${aiModelLabel(currentAIModel())} will write a new reading to replace this one.`),
-      React.createElement(SeasonModelLine, { lead: "", disabled: busy })
+      React.createElement(AIModelNote, { onOpenSettings, linkOnly: true })
     )
   );
 }
@@ -9138,12 +9257,13 @@ function SeasonsPanel({
   aiReady,
   onGenerate,
   onOpen,
+  onOpenSettings,
   onClose
 }) {
   return React.createElement(React.Fragment, null,
     React.createElement(PanelHeader, {
-      eyebrow: "Seasons",
-      title: "Zooming out",
+      eyebrow: "Waypoints",
+      title: "Where your time has taken you",
       subtitle: "From your weeks to your life",
       onClose: onClose
     }),
@@ -9160,15 +9280,14 @@ function SeasonsPanel({
         }
       },
         React.createElement("div", { style: { fontSize: 12, lineHeight: 1.5, color: INK_2, marginBottom: 0 } },
-          "Sign in to read seasons.")
+          "Sign in to write Waypoints.")
       ),
 
-      aiReady && canEdit && seasons.length > 0 && React.createElement("div", { style: { marginBottom: 12 } },
-        React.createElement(SeasonModelLine, { disabled: Boolean(busyId) })),
+      aiReady && canEdit && seasons.length > 0 && React.createElement(AIModelNote, { onOpenSettings, style: { marginBottom: 12, padding: "0 2px" } }),
 
       seasons.length === 0 && React.createElement("div", {
         style: { fontSize: 13, lineHeight: 1.6, color: MUTED, padding: "8px 0" }
-      }, "Nothing to read yet. Seasons fill up over three months."),
+      }, "Nothing to look back on yet. Each season fills up over three months."),
 
       seasons.map(s => {
         const saved = store.get(s.id);
@@ -9228,7 +9347,7 @@ function SeasonsPanel({
                   textUnderlineOffset: 3,
                   cursor: busy ? "default" : "pointer"
                 }
-              }, busy ? "Reading\u2026" : st.complete ? "Read" : (peek ? "Peek again" : "Sneak peek"));
+              }, busy ? "Writing\u2026" : st.complete ? "Write" : (peek ? "Peek again" : "Sneak peek"));
             })()
           ),
           read && headline && React.createElement("div", {
@@ -11922,12 +12041,7 @@ function SettingsModelRow() {
         }
       }, "Save")),
     problem && React.createElement("div", { className: "settings-model-problem", style: quiet }, problem),
-    // Google's own list of model names, for "Other…" or for Remote Config.
-    React.createElement("a", {
-      className: "settings-model-link",
-      href: AI_MODELS_PAGE, target: "_blank", rel: "noopener noreferrer",
-      style: { ...quiet, color: INK_3, textDecoration: "underline", textUnderlineOffset: 2, alignSelf: "flex-start" }
-    }, "Latest models")
+    React.createElement(ModelCheck, { disabled: !cloud.user })
   );
 }
 
@@ -12093,33 +12207,32 @@ function SidebarRail({
   }, /*#__PURE__*/React.createElement(ReflectBubble, {
     size: 17, weight: 1.6
   })), isOwnView && /*#__PURE__*/React.createElement(RailButton, {
-    title: seasonCue ? `Seasons: ${seasonCue.label} is ready to read` : "Seasons",
+    title: seasonCue ? `Waypoints: ${seasonCue.label} is ready` : "Waypoints",
     active: sidebarOpen && sidebarTab === 'seasons',
     onToggle: () => sidebarOpen && sidebarTab === 'seasons' ? closeSidebar() : openSeasonsSidebar()
   }, /*#__PURE__*/React.createElement("span", {
     style: { position: "relative", display: "inline-flex" }
   },
-  // Four squared fields, one filled: a year in quarters, with the one
-  // being lived in picked out. Same vocabulary as the tiles and the
-  // pillar bands, which is the point — this is a view of the same
-  // material, stood further back.
+  // A pin standing on a winding trail that runs off both edges: one point on
+  // a longer journey, with no fixed start or end. The trail is a light
+  // accent; the pin carries the icon at rail size.
   /*#__PURE__*/React.createElement("svg", {
     width: "17",
     height: "17",
     viewBox: "0 0 24 24",
-    fill: "currentColor"
-  }, /*#__PURE__*/React.createElement("rect", {
-    x: "3", y: "3", width: "8.5", height: "8.5", rx: "1.5"
-  }), /*#__PURE__*/React.createElement("rect", {
-    x: "12.5", y: "3", width: "8.5", height: "8.5", rx: "1.5", opacity: "0.42"
-  }), /*#__PURE__*/React.createElement("rect", {
-    x: "3", y: "12.5", width: "8.5", height: "8.5", rx: "1.5", opacity: "0.42"
-  }), /*#__PURE__*/React.createElement("rect", {
-    x: "12.5", y: "12.5", width: "8.5", height: "8.5", rx: "1.5", opacity: "0.2"
+    fill: "none",
+    stroke: "currentColor",
+    strokeLinecap: "round",
+    "aria-hidden": "true"
+  }, /*#__PURE__*/React.createElement("path", {
+    d: "M0.5 22.8 C3.5 23.4 6 20.6 9 20.9 S13.5 22.8 16.5 21.6 S21 17.6 23.5 17",
+    strokeWidth: "2.4", strokeDasharray: "0.1 3.2", opacity: "0.5"
+  }), /*#__PURE__*/React.createElement("path", {
+    fillRule: "evenodd", fill: "currentColor", stroke: "none",
+    d: "M12 19.4 C12 19.4 5.6 13.2 5.6 8.7 A6.4 6.4 0 0 1 18.4 8.7 C18.4 13.2 12 19.4 12 19.4Z M12 6.3 A2.4 2.4 0 1 0 12 11.1 A2.4 2.4 0 1 0 12 6.3Z"
   })),
   // A small accent tile, squared like everything else in the app, rather
-  // than a notification dot. It sits on the corner of the quarter grid as if
-  // one more field had been filled in.
+  // than a notification dot, on the pin's corner: a Waypoint is ready.
   seasonCue && /*#__PURE__*/React.createElement("span", {
     className: "season-cue",
     "aria-label": `${seasonCue.label} is ready to read`,
@@ -12261,6 +12374,7 @@ function PlannerSidebar({
     aiReady: readAIConnection().ready,
     onGenerate: runSeasonReading,
     onOpen: setOpenSeasonId,
+    onOpenSettings: openSettingsSidebar,
     onClose: closeSidebar
   }), sidebarTab === 'pillars' && isOwnView && pillarsPanel, sidebarTab === 'settings' && settingsPanel), !phone && /*#__PURE__*/React.createElement(SidebarRail, {
     sidebarOpen, sidebarTab, lastIdeaCatId, isOwnView, seasonCue,
@@ -13082,7 +13196,7 @@ function useSeasonFlow({
         model,
         fresh
       });
-      seasonsStore.save(entry);
+      seasonsStore.replace(entry);
       setOpenSeasonId(seasonId);
     } catch (err) {
       const msg = String((err && err.message) || err);
@@ -13450,11 +13564,9 @@ function RailGlyph({ name, size = 21 }) {
     strokeWidth: "1.75", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true"
   }, React.createElement("path", { d: "M9 18h6" }), React.createElement("path", { d: "M10 22h4" }),
     React.createElement("path", { d: "M12 2a7 7 0 0 1 7 7c0 2.38-1.19 4.47-3 5.74V17H8v-2.26C6.19 13.47 5 11.38 5 9a7 7 0 0 1 7-7z" }));
-  if (name === "seasons") return React.createElement("svg", { width: size - 2, height: size - 2, viewBox: "0 0 24 24", fill: "currentColor", "aria-hidden": "true" },
-    React.createElement("rect", { x: "3", y: "3", width: "8.5", height: "8.5", rx: "1.5" }),
-    React.createElement("rect", { x: "12.5", y: "3", width: "8.5", height: "8.5", rx: "1.5", opacity: "0.42" }),
-    React.createElement("rect", { x: "3", y: "12.5", width: "8.5", height: "8.5", rx: "1.5", opacity: "0.42" }),
-    React.createElement("rect", { x: "12.5", y: "12.5", width: "8.5", height: "8.5", rx: "1.5", opacity: "0.2" }));
+  if (name === "seasons") return React.createElement("svg", { width: size - 2, height: size - 2, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeLinecap: "round", "aria-hidden": "true" },
+    React.createElement("path", { d: "M0.5 22.8 C3.5 23.4 6 20.6 9 20.9 S13.5 22.8 16.5 21.6 S21 17.6 23.5 17", strokeWidth: "2.4", strokeDasharray: "0.1 3.2", opacity: "0.5" }),
+    React.createElement("path", { fillRule: "evenodd", fill: "currentColor", stroke: "none", d: "M12 19.4 C12 19.4 5.6 13.2 5.6 8.7 A6.4 6.4 0 0 1 18.4 8.7 C18.4 13.2 12 19.4 12 19.4Z M12 6.3 A2.4 2.4 0 1 0 12 11.1 A2.4 2.4 0 1 0 12 6.3Z" }));
   return React.createElement("svg", { width: size - 2, height: size - 2, viewBox: "0 0 24 24", fill: "currentColor", "aria-hidden": "true" },
     React.createElement("rect", { x: "3", y: "9", width: "4.5", height: "12" }),
     React.createElement("rect", { x: "9.75", y: "4", width: "4.5", height: "17" }),
@@ -13483,7 +13595,7 @@ function PhoneMoreSheet({ onClose, isOwnView, openIdeas, openSeasons, openPillar
     React.createElement("div", { style: { width: 40, height: 4, borderRadius: 2, background: PLAN_RING, margin: "2px auto 10px" } }),
     React.createElement("div", { style: { borderBottom: `1px solid ${HAIRLINE}` } }),
     placeRow("ideas", "Ideas", openIdeas),
-    isOwnView && placeRow("seasons", "Seasons", openSeasons),
+    isOwnView && placeRow("seasons", "Waypoints", openSeasons),
     isOwnView && placeRow("pillars", "My pillars", openPillars),
     placeRow("settings", "Settings", openSettings),
     React.createElement("div", { style: { textAlign: "center", padding: "12px 0 2px" } },
@@ -14910,7 +15022,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v11.29.2";
+  const APP_VERSION = "v11.29.3";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
@@ -15175,6 +15287,7 @@ return /*#__PURE__*/React.createElement("div", {
     busy: seasonBusy === openSeasonId,
     error: seasonError && seasonError.id === openSeasonId ? seasonError.message : null,
     onClose: () => setOpenSeasonId(null),
+    onOpenSettings: () => { setOpenSeasonId(null); openSettingsSidebar(); },
     onNote: (key, text) => seasonsStore.setNote(openSeasonId, key, text),
     aiReady: readAIConnection().ready,
     actionsBusy: seasonActionsBusy,
