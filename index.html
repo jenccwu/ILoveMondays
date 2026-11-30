@@ -7243,7 +7243,8 @@ function collectSeasonData(season, cats) {
           ds,
           text,
           done: Boolean(e.done),
-          pillars: (e.pillars || []).map(p => labelOf[p] || p).filter(Boolean)
+          pillars: (e.pillars || []).map(p => labelOf[p] || p).filter(Boolean),
+          pillarIds: (e.pillars || []).filter(Boolean)
         });
       });
     });
@@ -7254,14 +7255,18 @@ function collectSeasonData(season, cats) {
   const reflections = [];
   Object.keys(journal).forEach(wk => {
     (journal[wk] || []).forEach(entry => {
-      const ds = String(entry.timestamp || "").slice(0, 10);
+      const li = entry.linkedItem || {};
+      // A reflection belongs to the day it's about. Written later about an
+      // earlier event (as "Reflect on these" invites), it still counts there.
+      const ds = String(li.eventDate || entry.timestamp || "").slice(0, 10);
       if (!ds || ds < season.start || ds > season.end) return;
       const text = String(entry.text || "").trim();
       if (!text) return;
-      const li = entry.linkedItem || {};
       reflections.push({
         ds,
         text,
+        // Written in reply to a Waypoint: a response, not a fresh observation.
+        fromWaypoint: Boolean(entry.fromWaypoint),
         item: String(li.itemText || "").trim(),
         // The pillar as it is called now, falling back to the name the
         // reflection was written under when the pillar is gone or predates
@@ -7574,6 +7579,168 @@ function seasonFromId(id) {
 }
 
 // ---------------------------------------------------------------------------
+// Waypoint spans
+//
+// A Waypoint covers any span: last week, the past month, three months, a
+// year, or dates you choose. Seasons are spans too (their ids stay as they
+// were, "2026-summer"); every other span is keyed by its dates,
+// "2026-11-23_2026-11-29", so writing the same dates again adds a version.
+// The span's length sets how much the Waypoint says (WAYPOINT_SIZES), not
+// what kind of thing it is: every Waypoint has the same parts.
+// ---------------------------------------------------------------------------
+function dsAdd(ds, n) {
+  const d = dsToDate(ds);
+  d.setDate(d.getDate() + n);
+  return ymd(d);
+}
+function spanDays(span) {
+  return Math.round((dsToDate(span.end) - dsToDate(span.start)) / 864e5) + 1;
+}
+// Which size of Waypoint a span gets, by its length in days.
+function spanClass(span) {
+  const days = spanDays(span);
+  if (days <= 13) return "week";
+  if (days <= 45) return "month";
+  if (days <= 200) return "quarter";
+  return "year";
+}
+function fmtLongDate(ds) {
+  const [y] = String(ds).split("-").map(Number);
+  return `${fmtShortDate(ds)}, ${y}`;
+}
+function fmtSpanDates(span) {
+  const sy = span.start.slice(0, 4), ey = span.end.slice(0, 4);
+  if (sy !== ey) return `${fmtLongDate(span.start)} \u2013 ${fmtLongDate(span.end)}`;
+  return `${fmtShortDate(span.start)} \u2013 ${fmtShortDate(span.end)}`;
+}
+function makeSpan(start, end, kind) {
+  const span = { id: `${start}_${end}`, start, end, kind: kind || "custom" };
+  span.label = span.kind === "week" ? `Week of ${fmtShortDate(start)}` : fmtSpanDates(span);
+  return span;
+}
+// The choices offered in the Waypoints panel, as of today. The rolling ones
+// end yesterday, so the span they cover is over and whole.
+function waypointPresets(todayStr) {
+  const thisMonday = ymd(mondayOfDate(todayStr));
+  const lastMonday = dsAdd(thisMonday, -7);
+  const end = dsAdd(todayStr, -1);
+  return [
+    { key: "week", name: "Last week", span: makeSpan(lastMonday, dsAdd(lastMonday, 6), "week") },
+    { key: "month", name: "Past month", span: makeSpan(dsAdd(end, -29), end, "month") },
+    { key: "quarter", name: "Past 3 months", span: makeSpan(dsAdd(end, -90), end, "quarter") },
+    { key: "year", name: "Past year", span: makeSpan(dsAdd(end, -364), end, "year") }
+  ];
+}
+// Any Waypoint's span from its id: a season, or "start_end". The label of a
+// saved one is kept as it was written.
+function spanFromId(id, saved) {
+  const season = seasonFromId(id);
+  if (season) return { ...season, kind: "season" };
+  const m = /^(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})$/.exec(String(id || ""));
+  if (!m) return null;
+  const span = makeSpan(m[1], m[2], (saved && saved.kind) || undefined);
+  if (saved && saved.label) span.label = saved.label;
+  return span;
+}
+
+// Whether a span has enough in it, and how much there is to go on. Activities
+// decide whether a Waypoint can be written; reflections decide how deep it
+// goes. The rule: planned activities in at least half the span's weeks, or
+// on at least 3 days for a single week.
+const WAYPOINT_MIN_WEEK_DAYS = 3;
+function waypointReadiness(span, todayStr, cats) {
+  const data = collectSeasonData(span, cats || db.read(K.cats, []) || []);
+  const days = new Set(), weeks = {};
+  data.events.forEach(e => { days.add(e.ds); const w = ymd(mondayOfDate(e.ds)); weeks[w] = (weeks[w] || 0) + 1; });
+  // Weeks the span touches, counted only up to today for a span still running,
+  // and only from the first week anything was ever planned: weeks before you
+  // started using ILM aren't weeks you skipped.
+  const lastDay = span.end < todayStr ? span.end : todayStr;
+  const firstUse = firstPlannedDay();
+  const from = firstUse && firstUse > span.start ? firstUse : span.start;
+  let totalWeeks = 0;
+  for (let w = ymd(mondayOfDate(from)); w <= lastDay; w = dsAdd(w, 7)) totalWeeks++;
+  totalWeeks = Math.max(1, totalWeeks);
+  const weekCount = Object.keys(weeks).length;
+  const cls = spanClass(span);
+  const enough = cls === "week"
+    ? days.size >= WAYPOINT_MIN_WEEK_DAYS
+    : weekCount >= Math.ceil(totalWeeks / 2);
+  const complete = todayStr > span.end;
+  const reflections = data.reflections.filter(r => !r.fromWaypoint).length;
+  const reflectionLevel = reflections === 0 ? "none" : reflections >= Math.max(2, totalWeeks) ? "plenty" : "few";
+  // Most of the activity in one week of a longer span.
+  const busiest = Math.max(0, ...Object.values(weeks));
+  const bunched = totalWeeks >= 3 && data.events.length >= 6 && busiest / data.events.length > 0.6;
+  // For a span still running and short of the rule: when it's likely to have
+  // enough, if the weeks planned so far carry on at the same pace.
+  let comeBack = null;
+  if (!enough && !complete && cls !== "week") {
+    const need = Math.ceil(totalWeeksOf(span) / 2) - weekCount;
+    const lastWeek = ymd(mondayOfDate(todayStr));
+    if (need > 0) comeBack = dsAdd(lastWeek, need * 7 + 6);
+    if (comeBack && comeBack > span.end) comeBack = null;
+  }
+  return {
+    complete,
+    enough,
+    ready: complete && enough,
+    thin: !enough,
+    weeks: weekCount,
+    totalWeeks,
+    activeDays: days.size,
+    events: data.events.length,
+    done: data.events.filter(e => e.done).length,
+    reflections,
+    reflectionLevel,
+    bunched,
+    comeBack,
+    // Set when the span reaches back before ILM was first used.
+    firstUse: firstUse && firstUse > span.start ? firstUse : null,
+    data
+  };
+}
+// The first day anything was planned, across all stored weeks.
+function firstPlannedDay() {
+  let first = null;
+  db.weekKeys().forEach(k => {
+    const byDay = readStoredWeek(k) || {};
+    Object.keys(byDay).forEach(ds => {
+      if (Object.keys(byDay[ds] || {}).length && (!first || ds < first)) first = ds;
+    });
+  });
+  return first;
+}
+function totalWeeksOf(span) {
+  let n = 0;
+  for (let w = ymd(mondayOfDate(span.start)); w <= span.end; w = dsAdd(w, 7)) n++;
+  return Math.max(1, n);
+}
+
+// "Reflect on these": a few completed activities in the span with nothing
+// written about them, the ones from the least-written-about pillars first,
+// newest first within that. Each one opens a reflection on that activity.
+function reflectionSuggestions(data, cats, limit = 5) {
+  const norm = s => normActivity(s);
+  const reflected = new Set(data.reflections.map(r => `${r.ds}|${norm(r.item)}`));
+  const writtenBy = {};
+  data.reflections.forEach(r => { if (r.pillarLabel) writtenBy[r.pillarLabel] = (writtenBy[r.pillarLabel] || 0) + 1; });
+  const seen = new Set();
+  const out = [];
+  data.events
+    .filter(e => e.done && !reflected.has(`${e.ds}|${norm(e.text)}`))
+    .map(e => ({ ...e, score: Math.min(...(e.pillars.length ? e.pillars : ["untagged"]).map(p => writtenBy[p] || 0)) }))
+    .sort((a, b) => a.score - b.score || b.ds.localeCompare(a.ds))
+    .forEach(e => {
+      const k = norm(e.text);
+      if (seen.has(k) || out.length >= limit) return;
+      seen.add(k);
+      out.push({ ds: e.ds, text: e.text, pillars: e.pillars, pillarIds: e.pillarIds });
+    });
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Writing the season
 //
 // The voice matters as much as the analysis here, so most of the system prompt
@@ -7665,6 +7832,66 @@ Two or three, and they must be ANSWERABLE. Aim for something a thoughtful person
 Do NOT write existential or therapeutic questions. "What conditions do you need to protect this version of yourself?" and "Where are you settling for less than you want?" are the failure mode: they are unanswerable, they sound like a coach, and they make a reader want to skip the section. A question that is hard to answer is not deep, it is just unanswerable.
 
 Never imply a deficiency. Do not ask where they are settling, avoiding, holding back, or failing to show up. Ask about choices in front of them, not shortcomings behind them. Anchor each question to something specific and named from the season.`;
+
+// How much a Waypoint says, by the length of its span. The parts are the
+// same for every span; a week simply has less in it than a year.
+const WAYPOINT_SIZES = {
+  week: { words: "150 to 300", entries: "ONE TO THREE", sections: "one or two", min: 2, hunches: 1, questions: "One question (two at most)", headline: "one sentence", carry: "one or two sentences", forward: "next week" },
+  month: { words: "300 to 450", entries: "TWO TO FOUR", sections: "two or three", min: 3, hunches: 1, questions: "One or two questions", headline: "one sentence", carry: "one or two sentences", forward: "next month" },
+  quarter: { words: "600 to 750", entries: "FOUR TO SIX", sections: "three or four", min: 3, hunches: 2, questions: "Two or three questions", headline: "one sentence", carry: "two sentences", forward: "next three months" },
+  year: { words: "700 to 900", entries: "FOUR TO SIX", sections: "three or four", min: 3, hunches: 2, questions: "Two or three questions", headline: "one or two sentences", carry: "two sentences", forward: "year ahead" }
+};
+
+// The season instructions, fitted to any span. Everything about voice,
+// evidence and restraint carries over word for word; what changes is the
+// size, the number of questions, and the new Looking forward part.
+function waypointSystem(cls) {
+  const z = WAYPOINT_SIZES[cls] || WAYPOINT_SIZES.quarter;
+  const swap = (s, a, b) => {
+    if (s.indexOf(a) === -1) throw new Error(`waypointSystem: missing "${a.slice(0, 40)}"`);
+    return s.replace(a, b);
+  };
+  let s = SEASON_SYSTEM;
+  s = swap(s, "You write one seasonal look-back for a person using a weekly life planner. It arrives a few times a year, and it is the only time anything reads across months of their planned days and written reflections at once.",
+    "You write one Waypoint for a person using a weekly life planner: a look back over a span of their life that they chose, named below, anywhere from one week to a year. It is the only time anything reads across that whole span of their planned days and written reflections at once. Throughout these instructions, \"season\" means that span, whatever its length.");
+  s = swap(s, "Set confidence to \"established\" when three or more separate entries support it",
+    `Set confidence to "established" when ${z.min} or more separate entries support it`);
+  const a = s.indexOf("LENGTH AND SIZE OF CLAIM"), b = s.indexOf("OUTPUT\n");
+  if (a === -1 || b === -1) throw new Error("waypointSystem: missing length block");
+  s = s.slice(0, a) + `LENGTH AND SIZE OF CLAIM
+${z.words} words total, in ${z.sections} sections holding ${z.entries} ENTRIES IN THE WHOLE WAYPOINT. Not per section — in total. Fewer, larger observations beat more, smaller ones every time.
+
+Each entry must rest on at least ${z.min} separate entries from the span. Gather every entry that supports a claim before you write it, and cite them.
+
+A claim you can only support with fewer is not a small insight. It is a detail sitting inside a larger pattern you have not found yet — so go and find the larger pattern. If you cannot, drop the claim and write about something else.
+
+The one exception is an EARLY HUNCH: something that rests on very little but could turn out to matter a great deal. Mark it "hunch", cite what there is, and say plainly that it rests on very little so far. At most ${z.hunches} in the whole Waypoint, and none at all if nothing earns it.
+
+Dense enough to be worth sitting down with, short enough to finish. Cut anything you are including for completeness rather than because it is interesting.
+
+COVERAGE
+The COVERAGE line below says how many of the span's weeks had anything planned. If it is fewer than all of them, say so once, plainly and without judgement, where it matters (for example "You planned activities in 7 of these 13 weeks; the rest went unrecorded."). Never treat unrecorded weeks as empty weeks.
+
+FEW OR NO REFLECTIONS
+The REFLECTION LEVEL line says how much they wrote. With plenty, work as described. With few, build observations mostly from what they planned and did, use the quotes there are, and say plainly that there was little to quote. With none, describe what they did and how it compared with their purposes, cite planned items as evidence (their date and wording), and never invent how anything felt.
+
+LOOKING FORWARD
+Fill "intentions" with up to five things they said they want, plan, or hope to do — copied word for word from their REFLECTIONS or from their notes on the previous Waypoint. Only their own words, only forward-looking ones, never your paraphrase, and never something they have plainly already done. Tag each with the one pillar it belongs to, by exact name, or "" if none fits. If they said nothing forward-looking, return an empty list; do not invent.
+
+If the input includes what they said they wanted from this span (their answer to the last Waypoint's forward question), the "carryover" should say plainly how that went.
+
+` + s.slice(b);
+  s = swap(s, "one sentence naming the shape of the WHOLE season — what these three months were about, taken together.",
+    `${z.headline} naming the shape of the WHOLE span — what it was about, taken together.`);
+  s = swap(s, "\"carryover\": \"optional. only if a previous season is supplied: what it claimed, and what actually happened. empty string otherwise\",",
+    `"carryover": "optional, ${z.carry}. only if a previous Waypoint is supplied: what it claimed or what they wanted, and what actually happened. empty string otherwise",
+  "intentions": [ { "date": "YYYY-MM-DD", "text": "their exact words", "pillar": "<exact pillar name or empty>" } ],`);
+  s = swap(s, "\"questions\": [\"two or three questions this season raises, unanswered\"]",
+    `"questions": ["${z.questions.toLowerCase()} this span raises, unanswered"]`);
+  s = swap(s, "QUESTIONS\nTwo or three, and they must be ANSWERABLE.",
+    `QUESTIONS\n${z.questions}, and they must be ANSWERABLE. One may ask whether a pillar's weekly goal still fits the life they want, but only when its numbers and its purpose give a concrete reason, and never with a new number in it: the goal is theirs to set.`);
+  return s;
+}
 
 // ---------------------------------------------------------------------------
 // Season actions
@@ -7856,9 +8083,14 @@ async function generateSeasonActions(entry, { cats, ideas, kept, declined, avoid
   };
 }
 
-function buildSeasonPrompt({ season, data, signals, prevReading, prevNotes, ownNotes, userName, pillars }) {
+function buildSeasonPrompt({ season, data, signals, prevReading, prevNotes, ownNotes, userName, pillars, readiness, prevForward }) {
   const lines = [];
-  lines.push(`SEASON: ${season.label} (${season.start} to ${season.end})`);
+  lines.push(`SPAN: ${season.label} (${season.start} to ${season.end}, ${spanDays(season)} days)`);
+  if (readiness) {
+    lines.push(`COVERAGE: planned activities in ${readiness.weeks} of ${readiness.totalWeeks} weeks (${readiness.activeDays} days with anything planned).` +
+      (readiness.firstUse ? ` They started using the planner on ${readiness.firstUse}; nothing before that is recorded, so the span effectively begins there. Say so once, plainly.` : ""));
+    lines.push(`REFLECTION LEVEL: ${readiness.reflectionLevel} (${readiness.reflections} reflections).`);
+  }
   if (userName) lines.push(`PERSON: ${userName}`);
   lines.push("");
   lines.push("PILLARS — their own priorities, in their own words. A purpose is what they said this pillar is FOR; judge the season against that, not against the weekly number:");
@@ -7884,8 +8116,12 @@ function buildSeasonPrompt({ season, data, signals, prevReading, prevNotes, ownN
     lines.push("Treat these as corrections and steers on the same material. Do not repeat a claim they have already pushed back on.");
     lines.push("");
   }
+  if (prevForward) {
+    lines.push(`WHAT THEY SAID THEY WANTED FROM THIS SPAN (their answer to the last Waypoint's forward question): ${prevForward}`);
+    lines.push("");
+  }
   if (prevReading) {
-    lines.push(`PREVIOUS SEASON (${prevReading.label}) — what was said then:`);
+    lines.push(`PREVIOUS WAYPOINT (${prevReading.label}) — what was said then:`);
     lines.push(JSON.stringify({
       headline: prevReading.reading && prevReading.reading.headline,
       sections: ((prevReading.reading && prevReading.reading.sections) || []).map(s => ({
@@ -7905,7 +8141,9 @@ function buildSeasonPrompt({ season, data, signals, prevReading, prevNotes, ownN
   });
   lines.push("");
   lines.push("REFLECTIONS (date | what it was about | text). This is the real material:");
-  data.reflections.forEach(r => {
+  // Replies to an earlier Waypoint are responses, not fresh observations;
+  // they reach the model as notes on that Waypoint instead.
+  data.reflections.filter(r => !r.fromWaypoint).forEach(r => {
     lines.push(`--- ${r.ds} | ${r.item || "(the day)"}${r.pillarLabel ? " | " + r.pillarLabel : ""}`);
     lines.push(r.text);
   });
@@ -7920,12 +8158,12 @@ function buildSeasonPrompt({ season, data, signals, prevReading, prevNotes, ownN
 // the older high/open labels display by the same rule as new ones.
 const SEASON_ESTABLISHED_MIN = 3;
 const SEASON_MAX_HUNCHES = 2;
-function seasonConfidence(entry) {
+function seasonConfidence(entry, min = SEASON_ESTABLISHED_MIN) {
   const n = Array.isArray(entry && entry.evidence) ? entry.evidence.length : 0;
-  return n >= SEASON_ESTABLISHED_MIN ? "established" : "hunch";
+  return n >= min ? "established" : "hunch";
 }
 
-function parseSeasonJSON(raw, knownPillars = []) {
+function parseSeasonJSON(raw, knownPillars = [], { min = SEASON_ESTABLISHED_MIN, maxHunches = SEASON_MAX_HUNCHES, sources = null } = {}) {
   let s = String(raw || "").trim();
   s = s.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
   const first = s.indexOf("{");
@@ -7962,12 +8200,12 @@ function parseSeasonJSON(raw, knownPillars = []) {
     // valuable if they are rare.
     sec.entries = sec.entries.filter(e => {
       const n = e.evidence.length;
-      if (n >= SEASON_ESTABLISHED_MIN) return true;
+      if (n >= min) return true;
       if (n < 1) return false;
       return e.confidence === "hunch" || sec.kind === "signal";
     });
     sec.entries.forEach(e => {
-      e.confidence = seasonConfidence(e);
+      e.confidence = seasonConfidence(e, min);
       e.action = normalizeSeasonAction(e.action);
       // Retired pillar labels are in the signals — that is how a rename gets
       // spotted — so the model can reach for one that no longer exists and
@@ -7981,8 +8219,23 @@ function parseSeasonJSON(raw, knownPillars = []) {
   });
   let hunches = 0;
   parsed.sections.forEach(sec => {
-    sec.entries = sec.entries.filter(e => e.confidence !== "hunch" || ++hunches <= SEASON_MAX_HUNCHES);
+    sec.entries = sec.entries.filter(e => e.confidence !== "hunch" || ++hunches <= maxHunches);
   });
+  // Their own words only: an intention is kept when it really appears in
+  // what they wrote (reflections, or notes on the last Waypoint), so the
+  // model can't put a plan in their mouth.
+  if (sources) {
+    const hay = normActivity(sources);
+    parsed.intentions = (Array.isArray(parsed.intentions) ? parsed.intentions : [])
+      .filter(x => x && typeof x.text === "string")
+      .map(x => ({
+        date: /^\d{4}-\d{2}-\d{2}$/.test(String(x.date || "")) ? x.date : "",
+        text: String(x.text).trim().replace(/^["“]|["”]$/g, ""),
+        pillar: knownPillars.indexOf(String(x.pillar || "").trim()) !== -1 ? String(x.pillar).trim() : ""
+      }))
+      .filter(x => x.text.length > 6 && hay.indexOf(normActivity(x.text)) !== -1)
+      .slice(0, 5);
+  }
   // Last, so a section emptied by the evidence floor doesn't print as a bare
   // heading with nothing under it.
   parsed.sections = parsed.sections.filter(sec => (sec.entries || []).length > 0);
@@ -8046,19 +8299,36 @@ function seasonLedger(signals, cats, goals) {
   })).filter(r => r.total > 0 || r.items > 0 || r.target != null || r.purpose);
 }
 
+// The most recent earlier Waypoint of a similar length, for "Since your last
+// Waypoint": next week's follows up on this week's, a year's on the last
+// year's or the last three months'.
+function findPrevWaypoint(store, span) {
+  const cls = spanClass(span);
+  const near = { week: ["week"], month: ["month"], quarter: ["quarter"], year: ["year", "quarter"] }[cls] || [cls];
+  const all = store.all();
+  return Object.keys(all)
+    .map(k => all[k])
+    .filter(x => x && x.id !== span.id && x.end && x.end < span.end && x.end >= dsAdd(span.start, -400) &&
+      near.indexOf(spanClass(x)) !== -1)
+    .sort((a, b) => b.end.localeCompare(a.end) || String(b.generatedAt).localeCompare(String(a.generatedAt)))[0] || null;
+}
+
 async function generateSeasonReading(season, { cats, goals, userName, store, model: modelOverride, fresh = false }) {
   const conn = readAIConnection();
   if (!conn.ready) throw new Error("no-connection");
   const model = String(modelOverride || "").trim() || conn.model;
-  const data = collectSeasonData(season, cats);
+  const todayStr = ymd(new Date());
+  const cls = spanClass(season);
+  const size = WAYPOINT_SIZES[cls] || WAYPOINT_SIZES.quarter;
+  const readiness = waypointReadiness(season, todayStr, cats);
+  const data = readiness.data;
   const signals = seasonSignals(season, data, cats, goals);
-  const prev = store.get(seasonBefore(season).id);
-  const prevNotes = prev ? Object.keys(prev.notes || {}).map(k => prev.notes[k]).filter(Boolean) : [];
-  // Re-reading the same season — a better model, a second opinion — used to
-  // discard whatever the user had written back on the old one. Notes are keyed
-  // to claim positions a new reading won't reproduce, so they can't be
-  // re-attached, but they can be kept and handed to the model. A second
-  // reading that has heard what you made of the first is a better reading
+  const prev = findPrevWaypoint(store, season);
+  const prevNotes = prev ? Object.keys(prev.notes || {}).filter(k => k !== "fwd").map(k => prev.notes[k]).filter(Boolean) : [];
+  const prevForward = prev ? String((prev.notes || {}).fwd || "").trim() : "";
+  // Writing the same span again — a better model, a second opinion — keeps
+  // what you wrote back on the last version and hands it to the model. A
+  // second Waypoint that has heard what you made of the first is a better one
   // than one starting cold.
   const existing = fresh ? null : store.get(season.id);
   const carried = existing
@@ -8068,8 +8338,10 @@ async function generateSeasonReading(season, { cats, goals, userName, store, mod
     season,
     data,
     signals,
+    readiness,
     prevReading: prev,
     prevNotes,
+    prevForward,
     ownNotes: carried,
     userName,
     pillars: (cats || []).map(c => ({
@@ -8080,33 +8352,34 @@ async function generateSeasonReading(season, { cats, goals, userName, store, mod
   });
   const raw = await firebaseGeminiProvider.complete({
     model,
-    system: SEASON_SYSTEM,
+    system: waypointSystem(cls),
     prompt,
-    // The reading itself is around 1,500 tokens. The rest of this ceiling is
-    // headroom for models that think before they answer and charge their
-    // thinking to the same budget — at 4,096 a reasoning model would spend
-    // the allowance working out what to say and get cut off mid-sentence.
-    // 16,000 wasn't enough either: Gemini 4 Neon thought its way through it
-    // and ran out of room. Replies are streamed, which lets these models go
-    // to 65,536.
+    // The Waypoint itself is a few thousand tokens at most. The rest of this
+    // ceiling is headroom for models that think before they answer and charge
+    // their thinking to the same budget. Replies are streamed, which lets
+    // these models go to 65,536.
     maxTokens: 65536,
     json: true
   });
-  const reading = parseSeasonJSON(raw, (cats || []).map(c => c.label));
-  // A reading written before the season finished — or off too little of one —
-  // is provisional, and has to say so for as long as it is kept. Recorded at
-  // the moment it is written: the season goes on filling up afterwards, so
-  // asking later whether it was complete gives the wrong answer.
-  const readiness = seasonReadiness(season, ymd(new Date()));
+  // Where an intention may be quoted from: what they wrote in the span, and
+  // what they wrote back on the last Waypoint.
+  const sources = data.reflections.filter(r => !r.fromWaypoint).map(r => r.text)
+    .concat(prevNotes, carried).join("\n");
+  const reading = parseSeasonJSON(raw, (cats || []).map(c => c.label), { min: size.min, maxHunches: size.hunches, sources });
   return {
     ledger: seasonLedger(signals, cats, goals),
     id: season.id,
     label: season.label,
+    kind: season.kind || (seasonFromId(season.id) ? "season" : "custom"),
     start: season.start,
     end: season.end,
     generatedAt: new Date().toISOString(),
     model: firebaseGeminiProvider.lastModel || model,
+    // Written before its span ended, or off too little of one: provisional,
+    // and it says so for as long as it is kept. Recorded now, because the span
+    // goes on filling up afterwards.
     partial: !readiness.ready,
+    establishedMin: size.min,
     counts: signals.counts,
     reading,
     notes: {},
@@ -8183,12 +8456,12 @@ function useSeasonsStore(canEdit) {
         readings: { ...(state.readings || {}), [seasonId]: { ...cur, actions: { ...actions, items: [...(actions.items || []), item] } } }
       });
     },
-    markApplied(seasonId, key) {
+    markApplied(seasonId, key, value = true) {
       const cur = (state.readings || {})[seasonId];
       if (!cur) return state;
       return commit({
         ...state,
-        readings: { ...(state.readings || {}), [seasonId]: { ...cur, applied: { ...(cur.applied || {}), [key]: true } } }
+        readings: { ...(state.readings || {}), [seasonId]: { ...cur, applied: { ...(cur.applied || {}), [key]: value } } }
       });
     },
     setNote(seasonId, key, text) {
@@ -8843,7 +9116,62 @@ function SeasonActions({ entry, cats, canEdit, busy, error, note, onSuggest, onA
 // is the wrong shape for something meant to be sat down with. Opening it takes
 // over the screen because that is what reading it asks for.
 // ---------------------------------------------------------------------------
-function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, onOpenSettings, onClose, onNote, onPillarPurpose, onPillarTarget, onPillarRename, onRegenerate, busy, error, aiReady, actionsBusy, actionsError, onSuggestActions, onApplyAction, onDismissAction, onEditAction, onRepillarAction, onAddOwnAction, actionsNote }) {
+// ---------------------------------------------------------------------------
+// WaypointLookingForward (04)
+//
+// Nothing here is invented. "In your own words" is what you said you want,
+// copied from what you wrote; each can go onto a pillar's Ideas list with one
+// tap. Then one question about the next stretch, whose answer the next
+// Waypoint of this length opens with.
+// ---------------------------------------------------------------------------
+function WaypointLookingForward({ entry, cats, canEdit, onNote, onAddIntention }) {
+  const r = entry.reading || {};
+  const items = r.intentions || [];
+  const cls = spanClass(entry);
+  const ahead = (WAYPOINT_SIZES[cls] || WAYPOINT_SIZES.quarter).forward;
+  const added = entry.applied || {};
+  const small = { fontSize: 11, fontWeight: 600, fontFamily: "inherit", borderRadius: TILE_RADIUS, padding: "3px 9px", cursor: "pointer" };
+  return React.createElement("div", { className: "waypoint-forward", style: { marginBottom: 24 } },
+    React.createElement(SeasonSectionHead, { num: "04", title: "Looking forward" }),
+    items.length > 0 && React.createElement("div", { style: { marginBottom: 18 } },
+      React.createElement("div", { style: { fontSize: 11, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: MUTED, marginBottom: 10 } }, "In your own words"),
+      items.map((it, i) => {
+        const done = added[`intent:${i}`];
+        const cat = (cats || []).find(c => c.label === it.pillar);
+        return React.createElement("div", { key: i, className: "waypoint-intention", style: { marginBottom: 12, maxWidth: "38em" } },
+          React.createElement("div", { style: { fontSize: 14, lineHeight: 1.6, color: INK, fontStyle: "italic" } }, `\u201c${it.text}\u201d`),
+          React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 4 } },
+            it.date && React.createElement("span", { style: { fontSize: 11, color: MUTED } }, fmtShortDate(it.date)),
+            canEdit && (done
+              ? React.createElement("span", { style: { fontSize: 11, color: MUTED } }, `Added to ${done === true ? "Ideas" : done}`)
+              : cat
+                ? React.createElement("button", {
+                    className: "waypoint-add-idea",
+                    onClick: () => onAddIntention(i, it, cat),
+                    style: { ...small, border: `${PLAN_BORDER_W}px solid ${ACCENT}`, background: "transparent", color: ACCENT }
+                  }, `Add to ${cat.label} ideas`)
+                : React.createElement("select", {
+                    className: "waypoint-add-idea-pick",
+                    "aria-label": "Add to a pillar's ideas",
+                    value: "",
+                    onChange: e => { const c = (cats || []).find(x => x.id === e.target.value); if (c) onAddIntention(i, it, c); },
+                    style: { ...small, border: `${PLAN_BORDER_W}px solid ${NEUTRAL_OUTLINE}`, background: "transparent", color: INK_3 }
+                  },
+                    React.createElement("option", { value: "" }, "Add to ideas\u2026"),
+                    (cats || []).filter(c => c.id !== UNTAGGED_CAT.id).map(c => React.createElement("option", { key: c.id, value: c.id }, c.label))))));
+      })),
+    React.createElement("div", { style: { fontSize: 14, lineHeight: 1.6, color: INK_2, maxWidth: "38em" } },
+      `What do you want the ${ahead} to hold?`),
+    React.createElement(SeasonNote, {
+      value: (entry.notes || {}).fwd || "",
+      canEdit,
+      prompt: "In a sentence or two\u2026",
+      onSave: text => onNote("fwd", text)
+    })
+  );
+}
+
+function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, onOpenSettings, onAddIntention, onClose, onNote, onPillarPurpose, onPillarTarget, onPillarRename, onRegenerate, busy, error, aiReady, actionsBusy, actionsError, onSuggestActions, onApplyAction, onDismissAction, onEditAction, onRepillarAction, onAddOwnAction, actionsNote }) {
   // Earlier versions are kept when a Waypoint is written again. Choosing one
   // shows it in place of the latest, read-only, notes included.
   const [viewing, setViewing] = useState(null);
@@ -8957,8 +9285,8 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
           React.createElement("span", { style: { fontWeight: 700 } }, "A sneak peek. "),
           entry.counts
             ? `Read early, from ${entry.counts.weeks} weeks and ${entry.counts.reflections} reflections. `
-            : "Read early, from part of a season. ",
-          "Notes open when the season ends."),
+            : "Read early, from part of a span. ",
+          "Reflections open when the span ends."),
 
         // The season in a few sentences, tinted and banded so it reads as the
         // one thing to stop on. Warmer and larger than the body, still unbolded
@@ -9013,7 +9341,7 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
             // "early" leaves room for next season to firm it up. Read off the
             // evidence rather than the stored label, so older readings follow
             // the same rule.
-            const hunch = seasonConfidence(en) === "hunch";
+            const hunch = seasonConfidence(en, entry.establishedMin || SEASON_ESTABLISHED_MIN) === "hunch";
             const chips = en.pillars || [];
             // Each observation is its own thing to sit with. Without a rule
             // between them a reading reads as one long column and the joins
@@ -9138,9 +9466,18 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
           })
         ),
 
-        // Section 04 is the reading turning into decisions. A half-season has
-        // no business proposing what to carry into the next one.
-        !partial && React.createElement(SeasonActions, {
+        // 04. Waypoints written since phase 2 look forward in their own words:
+        // intentions you wrote, handed back, and one question whose answer
+        // the next Waypoint opens with. Older readings keep the "Next season"
+        // suggestions they were written with.
+        !partial && Array.isArray(r.intentions) && React.createElement(WaypointLookingForward, {
+          entry,
+          cats,
+          canEdit: canRespond,
+          onNote,
+          onAddIntention
+        }),
+        !partial && !Array.isArray(r.intentions) && React.createElement(SeasonActions, {
           entry,
           cats,
           canEdit,
@@ -9326,137 +9663,178 @@ function SeasonFooter({ entry, latest, earlier, viewing, onView, canEdit, busy, 
 }
 
 // ---------------------------------------------------------------------------
-// SeasonsPanel
+// SeasonsPanel (Waypoints)
 //
-// The shelf. Past seasons, newest first, and the one currently filling up.
-// A season that has been read shows its headline, so the shelf is itself a
-// look back: a year of them reads as a year, without opening anything.
+// Two parts. "Write a Waypoint": the spans on offer, each saying how much
+// there is to go on before you pick it; picking one opens it to show the
+// details and the button that writes it. "Your Waypoints": every one written,
+// newest first, its headline on the card, so the list is itself a look back.
 // ---------------------------------------------------------------------------
 function SeasonsPanel({
-  seasons,
+  options,
   store,
   canEdit,
   busyId,
   error,
   aiReady,
+  cats,
+  todayStr,
   onGenerate,
   onOpen,
+  onReflectItem,
   onOpenSettings,
   onClose
 }) {
+  const [openKey, setOpenKey] = useState(null);
+  const [customStart, setCustomStart] = useState("");
+  const [customEnd, setCustomEnd] = useState("");
+  const all = store.all();
+  const saved = Object.keys(all).map(k => all[k]).filter(Boolean)
+    .sort((a, b) => String(b.end).localeCompare(String(a.end)) || String(b.generatedAt).localeCompare(String(a.generatedAt)));
+  const customSpan = customStart && customEnd && customStart <= customEnd ? makeSpan(customStart, customEnd, "custom") : null;
+  const customReady = React.useMemo(
+    () => (customSpan && openKey === "custom" ? waypointReadiness(customSpan, todayStr, cats) : null),
+    [customStart, customEnd, openKey]);
+
+  const linkBtn = {
+    background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 12, fontWeight: 600,
+    color: ACCENT, textDecoration: "underline", textDecorationColor: ACCENT_LINE, textUnderlineOffset: 3, cursor: "pointer"
+  };
+  const countsLine = st => `${st.events} ${st.events === 1 ? "activity" : "activities"}, ${st.done} done \u00b7 ${st.reflections} ${st.reflections === 1 ? "reflection" : "reflections"}`;
+  const writeBtn = (span, st) => {
+    const busy = busyId === span.id;
+    const label = busy ? "Writing\u2026" : st.complete ? "Write Waypoint" : "Sneak peek";
+    return React.createElement("button", {
+      className: "waypoint-write",
+      onClick: () => onGenerate(span),
+      disabled: Boolean(busyId),
+      style: {
+        border: `${PLAN_BORDER_W}px solid ${busyId ? NEUTRAL_OUTLINE : ACCENT}`, borderRadius: TILE_RADIUS,
+        background: "transparent", padding: "5px 12px", fontSize: 12, fontWeight: 600, fontFamily: "inherit",
+        color: busyId ? FAINT : ACCENT, cursor: busyId ? "default" : "pointer", alignSelf: "flex-start"
+      }
+    }, label);
+  };
+  // What opens under a span once it's picked: what there is, what it means,
+  // and the way to write it.
+  const details = (span, st) => {
+    const existing = store.get(span.id);
+    const suggestions = st.enough && st.reflectionLevel !== "plenty" ? reflectionSuggestions(st.data, cats, 5) : [];
+    const note = (txt, key) => React.createElement("div", { key, style: { fontSize: 12, lineHeight: 1.55, color: INK_2 } }, txt);
+    return React.createElement("div", {
+      className: "waypoint-details",
+      style: { display: "flex", flexDirection: "column", gap: 8, marginTop: 8, paddingTop: 8, borderTop: `1px solid ${HAIRLINE}` },
+      onClick: e => e.stopPropagation()
+    },
+      st.weeks < st.totalWeeks && st.enough && note(`Activities planned in ${st.weeks} of ${st.totalWeeks} weeks.`, "cov"),
+      st.bunched && note("Most of your activity is in one week.", "bunch"),
+      !st.enough && note(st.comeBack
+        ? `Not enough planned yet. Come back around ${fmtShortDate(st.comeBack)}.`
+        : spanClass(span) === "week"
+          ? "Not enough planned this week to write from: a Waypoint needs activities on at least 3 days."
+          : `Not enough planned in this span to write from: a Waypoint needs activities in at least half its weeks (${Math.ceil(st.totalWeeks / 2)} of ${st.totalWeeks}).`, "thin"),
+      st.enough && !st.complete && note("This span isn't over yet, so this will be a sneak peek.", "peek"),
+      existing && note(React.createElement(React.Fragment, null, "You have a Waypoint for these dates. ",
+        React.createElement("button", { onClick: () => onOpen(span.id), style: linkBtn }, "Open it"),
+        " \u00b7 writing again adds a new version."), "have"),
+      suggestions.length > 0 && React.createElement("div", { key: "reflect", style: { display: "flex", flexDirection: "column", gap: 4 } },
+        note(st.reflectionLevel === "none"
+          ? "No reflections in this span yet, so the Waypoint will be about what you did. Reflecting on a few of these first makes it richer:"
+          : `Only ${st.reflections} ${st.reflections === 1 ? "reflection" : "reflections"} in this span. Reflecting on a few of these first makes it richer:`, "rintro"),
+        suggestions.map((it, i) => React.createElement("button", {
+          key: i,
+          className: "waypoint-reflect-item",
+          onClick: () => onReflectItem(it),
+          style: {
+            display: "block", width: "100%", textAlign: "left", background: WASH, border: "none", borderRadius: TILE_RADIUS,
+            padding: "6px 9px", fontFamily: "inherit", fontSize: 12, lineHeight: 1.45, color: INK_2, cursor: "pointer"
+          }
+        },
+          React.createElement("span", { style: { color: MUTED } }, `${fmtShortDate(it.ds)} \u00b7 `),
+          it.text,
+          it.pillars.length > 0 && React.createElement("span", { style: { color: MUTED } }, ` \u00b7 ${it.pillars.join(", ")}`)))),
+      st.enough && aiReady && canEdit && writeBtn(span, st),
+      st.enough && suggestions.length > 0 && aiReady && canEdit &&
+        React.createElement("div", { style: { fontSize: 11, color: MUTED } }, "Or write it now; the suggestions are optional."),
+      error && error.id === span.id && React.createElement("div", {
+        style: { fontSize: 11, lineHeight: 1.5, color: INK_2, paddingTop: 6, borderTop: `1px solid ${HAIRLINE}` }
+      }, error.message)
+    );
+  };
+  const optionCard = (key, name, span, st, extra) => {
+    const open = openKey === key;
+    return React.createElement("div", {
+      key,
+      className: "waypoint-option",
+      onClick: () => setOpenKey(open ? null : key),
+      style: {
+        border: `${PLAN_BORDER_W}px solid ${open ? NEUTRAL_OUTLINE : HAIRLINE}`, borderRadius: TILE_RADIUS,
+        background: open ? TILE_PLAN_FILL : "transparent", padding: "9px 11px", marginBottom: 6, cursor: "pointer"
+      }
+    },
+      React.createElement("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 } },
+        React.createElement("div", { style: { fontSize: 13, fontWeight: 700, color: INK } }, name),
+        span && React.createElement("div", { style: { fontSize: 11, color: MUTED, flexShrink: 0 } }, fmtSpanDates(span))),
+      st && React.createElement("div", { style: { fontSize: 11, color: MUTED, marginTop: 2 } }, countsLine(st)),
+      extra,
+      open && span && st && details(span, st)
+    );
+  };
+
   return React.createElement(React.Fragment, null,
     React.createElement(PanelHeader, {
       eyebrow: "Waypoints",
       title: "Where your time has taken you",
-      subtitle: "From your weeks to your life",
+      subtitle: "Look back, reflect, and choose the next leg",
       onClose: onClose
     }),
     React.createElement("div", {
       style: { flex: 1, overflowY: "auto", padding: "14px 16px 18px" }
     },
       !aiReady && canEdit && React.createElement("div", {
-        style: {
-          background: WASH,
-          border: `1px solid ${HAIRLINE}`,
-          borderRadius: TILE_RADIUS,
-          padding: "10px 11px",
-          marginBottom: 14
-        }
-      },
-        React.createElement("div", { style: { fontSize: 12, lineHeight: 1.5, color: INK_2, marginBottom: 0 } },
-          "Sign in to write Waypoints.")
-      ),
+        style: { background: WASH, border: `1px solid ${HAIRLINE}`, borderRadius: TILE_RADIUS, padding: "10px 11px", marginBottom: 14 }
+      }, React.createElement("div", { style: { fontSize: 12, lineHeight: 1.5, color: INK_2 } }, "Sign in to write Waypoints.")),
 
-      aiReady && canEdit && seasons.length > 0 && React.createElement(AIModelNote, { onOpenSettings, style: { marginBottom: 12, padding: "0 2px" } }),
+      canEdit && React.createElement("div", { style: { fontSize: 11, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: MUTED, margin: "2px 2px 8px" } }, "Write a Waypoint"),
+      canEdit && options.map(o => optionCard(o.key, o.name, o.span, o.readiness)),
+      canEdit && optionCard("custom", "Custom dates", customSpan, customReady,
+        openKey === "custom" && React.createElement("div", {
+          onClick: e => e.stopPropagation(),
+          style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 8 }
+        },
+          React.createElement("input", { type: "date", "aria-label": "Start date", value: customStart, max: todayStr, onChange: e => setCustomStart(e.target.value),
+            style: { fontFamily: "inherit", fontSize: 13, padding: "4px 6px", border: `${PLAN_BORDER_W}px solid ${NEUTRAL_OUTLINE}`, borderRadius: TILE_RADIUS, background: TILE_PLAN_FILL, color: INK } }),
+          React.createElement("span", { style: { fontSize: 12, color: MUTED } }, "to"),
+          React.createElement("input", { type: "date", "aria-label": "End date", value: customEnd, min: customStart || undefined, onChange: e => setCustomEnd(e.target.value),
+            style: { fontFamily: "inherit", fontSize: 13, padding: "4px 6px", border: `${PLAN_BORDER_W}px solid ${NEUTRAL_OUTLINE}`, borderRadius: TILE_RADIUS, background: TILE_PLAN_FILL, color: INK } }))),
+      aiReady && canEdit && React.createElement(AIModelNote, { onOpenSettings, style: { margin: "6px 2px 18px" } }),
 
-      seasons.length === 0 && React.createElement("div", {
-        style: { fontSize: 13, lineHeight: 1.6, color: MUTED, padding: "8px 0" }
-      }, "Nothing to look back on yet. Each season fills up over three months."),
-
-      seasons.map(s => {
-        const saved = store.get(s.id);
-        const busy = busyId === s.id;
-        const st = s.readiness;
-        const clickable = Boolean(saved);
-        // A sneak peek doesn't finish a season. Its tile keeps the plain grey
-        // of one still being lived, and shows no headline — the season is
-        // still changing underneath it, and a sentence about how it is going
-        // would go quietly out of date on the shelf.
-        const peek = saved ? seasonEntryPartial(saved) : false;
-        const read = Boolean(saved) && !peek;
-        const headline = read ? String((saved.reading || {}).headline || "").trim() : "";
+      React.createElement("div", { style: { fontSize: 11, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: MUTED, margin: "8px 2px 8px" } }, "Your Waypoints"),
+      saved.length === 0 && React.createElement("div", { style: { fontSize: 13, lineHeight: 1.6, color: MUTED, padding: "2px 2px 8px" } },
+        "None yet. The first one you write will be kept here, with everything you write back on it."),
+      saved.map(w => {
+        const peek = seasonEntryPartial(w);
+        const headline = String((w.reading || {}).headline || "").trim();
+        const n = Object.keys(w.notes || {}).filter(k => String((w.notes || {})[k] || "").trim()).length;
+        const versions = (w.versions || []).length;
         return React.createElement("div", {
-          key: s.id,
-          onClick: clickable ? () => onOpen(s.id) : undefined,
+          key: w.id,
+          className: "waypoint-card",
+          onClick: () => onOpen(w.id),
           style: {
-            border: `${PLAN_BORDER_W}px solid ${read ? NEUTRAL_OUTLINE : HAIRLINE}`,
-            borderLeft: `4px solid ${read ? ACCENT : NEUTRAL_OUTLINE}`,
-            borderRadius: TILE_RADIUS,
-            background: read ? TILE_PLAN_FILL : "transparent",
-            padding: "10px 11px",
-            marginBottom: 8,
-            cursor: clickable ? "pointer" : "default"
+            border: `${PLAN_BORDER_W}px solid ${peek ? HAIRLINE : NEUTRAL_OUTLINE}`,
+            borderLeft: `4px solid ${peek ? NEUTRAL_OUTLINE : ACCENT}`,
+            borderRadius: TILE_RADIUS, background: peek ? "transparent" : TILE_PLAN_FILL,
+            padding: "10px 11px", marginBottom: 8, cursor: "pointer"
           }
         },
-          // The read control sits on the label row as a quiet text link. A season
-          // in progress shouldn't shout; a finished one gets the accent colour.
-          React.createElement("div", {
-            style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10 }
-          },
-            React.createElement("div", { style: { fontSize: 13, fontWeight: 700, color: INK } }, s.label),
-            canEdit && (!saved || peek) && aiReady && (() => {
-              const rest = busy ? FAINT : (st.ready ? ACCENT : MUTED);
-              // A finished season is offering something; an unfinished one is
-              // only allowing it. So the underline — the thing that reads as
-              // "click me" — belongs to "Read" and not to "Sneak peek", which
-              // picks it up on hover instead.
-              const restLine = busy || !st.ready ? "transparent" : ACCENT_LINE;
-              return React.createElement("button", {
-                className: "season-read-link",
-                onClick: e => { e.stopPropagation(); onGenerate(s.id); },
-                disabled: busy,
-                onMouseEnter: e => { if (busy) return; e.currentTarget.style.color = ACCENT; e.currentTarget.style.textDecorationColor = ACCENT_LINE; },
-                onMouseLeave: e => { e.currentTarget.style.color = rest; e.currentTarget.style.textDecorationColor = restLine; },
-                style: {
-                  background: "none",
-                  border: "none",
-                  padding: 0,
-                  flexShrink: 0,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  fontFamily: "inherit",
-                  color: rest,
-                  textDecoration: "underline",
-                  textDecorationColor: restLine,
-                  textUnderlineOffset: 3,
-                  cursor: busy ? "default" : "pointer"
-                }
-              }, busy ? "Writing\u2026" : st.complete ? "Write" : (peek ? "Peek again" : "Sneak peek"));
-            })()
-          ),
-          read && headline && React.createElement("div", {
-            className: "season-shelf-headline",
-            style: { fontSize: 13, lineHeight: 1.55, color: INK_2, marginTop: 4 }
-          }, headline),
-          // Once a season has been read, the headline speaks for the tile; the
-          // status line only earns its place while a season is still unread.
-          !read && React.createElement("div", { style: { fontSize: 11, color: MUTED, marginTop: 2 } },
-            (peek ? "Sneak peek read \u00b7 " : "") + (st.complete
-                ? (st.thin ? `Too little to work with \u00b7 ${st.weeks} weeks, ${st.reflections} reflections` : `Ready \u00b7 ${st.weeks} weeks, ${st.reflections} reflections`)
-                : `In progress \u00b7 ${st.weeks} weeks, ${st.reflections} reflections so far`)),
-          // Failures belong next to the control that caused them. This used to
-          // print at the top of the panel, which on a list of seasons meant the
-          // message and the button you pressed were nowhere near each other.
-          error && error.id === s.id && React.createElement("div", {
-            style: {
-              marginTop: 8,
-              paddingTop: 8,
-              borderTop: `1px solid ${HAIRLINE}`,
-              fontSize: 11,
-              lineHeight: 1.5,
-              color: INK_2
-            }
-          }, error.message)
+          React.createElement("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 } },
+            React.createElement("div", { style: { fontSize: 13, fontWeight: 700, color: INK } }, w.label),
+            React.createElement("div", { style: { fontSize: 11, color: MUTED, flexShrink: 0 } },
+              [peek ? "Sneak peek" : "", n ? `${n} ${n === 1 ? "reflection" : "reflections"}` : "", versions ? `${versions + 1} versions` : ""].filter(Boolean).join(" \u00b7 "))),
+          w.kind !== "week" && !seasonFromId(w.id) && React.createElement("div", { style: { fontSize: 11, color: MUTED, marginTop: 1 } }, spanDays(w) + " days"),
+          seasonFromId(w.id) && React.createElement("div", { style: { fontSize: 11, color: MUTED, marginTop: 1 } }, fmtSpanDates(w)),
+          headline && !peek && React.createElement("div", { className: "season-shelf-headline", style: { fontSize: 13, lineHeight: 1.55, color: INK_2, marginTop: 4 } }, headline)
         );
       })
     )
@@ -12383,15 +12761,15 @@ function PlannerSidebar({
   lastIdeaCatId, dates, todayStr, activeView, isOwnView, seasonsStore,
   seasonBusy, seasonError, setOpenSeasonId, seasonCue, displayCats,
   externalItemDrag, ideasStore, displayIdeas, displayJournal,
-  displayCatById, openIdeasSidebar, openSeasonsSidebar, runSeasonReading,
+  displayCatById, openIdeasSidebar, openSeasonsSidebar, runSeasonReading, reflectOnPastItem,
   openReflectionSidebar, closeSidebar, openPillarsSidebar,
   reflectOnDraggedItem, handlePanelDrop, weekStart, selectedPillar,
   setPillarFocus, settingsPanel, openSettingsSidebar, phone
 }) {
   // Walking every stored week to size each season is the most expensive
   // read in the app. It only happens while the panel is actually open.
-  const seasonShelf = !(sidebarOpen && sidebarTab === 'seasons') ? [] :
-    seasonsWithData(todayStr).map(s => ({ ...s, readiness: seasonReadiness(s, todayStr) }));
+  const waypointOptions = !(sidebarOpen && sidebarTab === 'seasons') ? [] :
+    waypointPresets(todayStr).map(o => ({ ...o, readiness: waypointReadiness(o.span, todayStr, displayCats) }));
   const pc = displayCats.find(c => c.id === (selectedPillar || ideaPanelCatId)) || displayCats[0];
   const panelPicker = shownId => /*#__PURE__*/React.createElement(PillarPicker, {
     cats: displayCats,
@@ -12463,8 +12841,11 @@ function PlannerSidebar({
     newEntryId: newEntryId,
     onClose: closeSidebar
   }), sidebarTab === 'seasons' && isOwnView && /*#__PURE__*/React.createElement(SeasonsPanel, {
-    seasons: seasonShelf,
+    options: waypointOptions,
     store: seasonsStore,
+    cats: displayCats,
+    todayStr,
+    onReflectItem: reflectOnPastItem,
     canEdit: isOwnView,
     busyId: seasonBusy,
     error: seasonError,
@@ -13264,24 +13645,28 @@ function useSeasonFlow({
   // when the next season ends and takes its place. Sizing a season walks
   // stored weeks, so it runs once a day and again only when that season's
   // read state changes — never on the ordinary render.
-  const lastSeason = seasonBefore(seasonForDate(todayStr));
-  const lastSeasonRead = Boolean(seasonsStore.get(lastSeason.id));
+  // The cue is weekly now: last week, once it's over and has enough in it,
+  // until its Waypoint is written. Sizing a span walks stored weeks, so this
+  // runs once a day and again only when that Waypoint appears.
+  const lastWeekSpan = waypointPresets(todayStr)[0].span;
+  const lastWeekWritten = Boolean(seasonsStore.get(lastWeekSpan.id));
   const seasonCue = React.useMemo(() => {
-    if (!isOwnView || lastSeasonRead) return null;
+    if (!isOwnView || lastWeekWritten) return null;
     try {
-      return seasonReadiness(lastSeason, todayStr).ready ? lastSeason : null;
+      return waypointReadiness(lastWeekSpan, todayStr, cats).ready ? { ...lastWeekSpan, label: "Last week" } : null;
     } catch {
       return null;
     }
-  }, [todayStr, isOwnView, lastSeasonRead]);
+  }, [todayStr, isOwnView, lastWeekWritten]);
   // Reading a season is one network call over three months of text, so it
   // is slow by nature. Failure is reported in the panel rather than thrown
   // away: a key that has expired and a model that answered with prose are
   // different problems, and the user can act on both.
-  async function runSeasonReading(seasonId, { model, fresh = false } = {}) {
+  async function runSeasonReading(spanOrId, { model, fresh = false } = {}) {
     if (seasonBusy) return;
-    const season = seasonFromId(seasonId);
+    const season = typeof spanOrId === "string" ? spanFromId(spanOrId, seasonsStore.get(spanOrId)) : spanOrId;
     if (!season) return;
+    const seasonId = season.id;
     setSeasonBusy(seasonId);
     setSeasonError(null);
     try {
@@ -14319,6 +14704,20 @@ function Planner() {
     });
     if (!opts.focusPillar) setReflectPinId(made.id);
   }
+  // "Reflect on these" in a Waypoint: an activity from some earlier week.
+  // Reflections are filed under the week they're about, so the planner moves
+  // to that week first; once it's showing, the reflection opens on the
+  // activity, dated to it.
+  const [pendingReflect, setPendingReflect] = useState(null);
+  function reflectOnPastItem(item) {
+    if (!isOwnView || !item) return;
+    const target = ymd(mondayOfDate(item.ds));
+    const here = ymd(mondayOfDate(todayStr));
+    const weeks = Math.round((dsToDate(target) - dsToDate(here)) / (7 * 864e5));
+    setOpenSeasonId(null);
+    setOffset(weeks);
+    setPendingReflect({ ...item, week: target });
+  }
   function openReflectionsOnly(itemText, date = null) {
     setCatTyping(false);
     setCatCustomInput("");
@@ -14766,6 +15165,17 @@ function Planner() {
   const totalFilled = displayCats.reduce((s, cat) => isTend(cat.id) ? s : s + dates.filter(d => entriesForCell(displayEntries, ymd(d), cat.id).length > 0).length, 0);
   const colTemplate = `${LABEL_W}px repeat(7,minmax(0,1fr))`;
   const weekStart = ymd(dates[0]);
+  // Opens the reflection "Reflect on these" asked for, once the planner has
+  // moved to the week it belongs to (see reflectOnPastItem).
+  useEffect(() => {
+    if (!pendingReflect || pendingReflect.week !== weekStart) return;
+    const item = pendingReflect;
+    setPendingReflect(null);
+    const pcs = (item.pillarIds || []).map(id => cats.find(c => c.id === id)).filter(Boolean);
+    const first = pcs[0] || null;
+    openReflectWithItem(item.text, first ? first.label : "", first ? first.color : null, item.ds, true, pcs,
+      first ? { catId: first.id } : {});
+  }, [pendingReflect, weekStart]);
   const reflectedItemTexts = React.useMemo(() => {
     const entries = displayJournal[weekStart] || [];
     const set = new Set();
@@ -15119,7 +15529,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v11.30.5";
+  const APP_VERSION = "v11.30.6";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
@@ -15368,7 +15778,7 @@ return /*#__PURE__*/React.createElement("div", {
     todayStr, activeView, isOwnView, seasonsStore, seasonBusy, seasonError,
     setOpenSeasonId, seasonCue, displayCats, externalItemDrag, ideasStore,
     displayIdeas, displayJournal, displayCatById, openIdeasSidebar,
-    openSeasonsSidebar, runSeasonReading, openReflectionSidebar,
+    openSeasonsSidebar, runSeasonReading, reflectOnPastItem, openReflectionSidebar,
     closeSidebar, openPillarsSidebar, reflectOnDraggedItem, handlePanelDrop,
     weekStart, selectedPillar, setPillarFocus, openSettingsSidebar,
     settingsPanel: /*#__PURE__*/React.createElement(SettingsPanel, {
@@ -15385,6 +15795,11 @@ return /*#__PURE__*/React.createElement("div", {
     error: seasonError && seasonError.id === openSeasonId ? seasonError.message : null,
     onClose: () => setOpenSeasonId(null),
     onOpenSettings: () => { setOpenSeasonId(null); openSettingsSidebar(); },
+    onAddIntention: (i, it, cat) => {
+      if (!isOwnView || !cat) return;
+      ideasStore.add(cat.id, it.text);
+      seasonsStore.markApplied(openSeasonId, `intent:${i}`, cat.label);
+    },
     onNote: (key, text) => seasonsStore.setNote(openSeasonId, key, text),
     aiReady: readAIConnection().ready,
     actionsBusy: seasonActionsBusy,
@@ -15399,7 +15814,7 @@ return /*#__PURE__*/React.createElement("div", {
     onPillarPurpose: (id, text) => saveCats(pillarOps.setPurpose(cats, id, text)),
     onPillarTarget: (id, v) => saveGoals({ ...goals, [id]: v }),
     onPillarRename: (id, name) => saveCats(pillarOps.rename(cats, id, name)),
-    onRegenerate: opts => runSeasonReading(openSeasonId, opts)
+    onRegenerate: opts => runSeasonReading(spanFromId(openSeasonId, seasonsStore.get(openSeasonId)), opts)
   }), showStartFreshConfirm && /*#__PURE__*/React.createElement(StartFreshDialog, {
     onClose: () => setShowStartFreshConfirm(false),
     onConfirm: startFresh
