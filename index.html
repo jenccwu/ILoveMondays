@@ -6662,15 +6662,30 @@ function describeConnectionError(status, body, { retried = false } = {}) {
 const AI_OVERLOAD_STATUSES = [503, 529];
 const AI_RETRY_DELAYS_MS = [2000, 6000];
 
-async function aiFetch(url, options, { onRetry } = {}) {
+async function aiFetch(url, options, { onRetry, timeoutMs = 0, signal } = {}) {
   for (let attempt = 0; ; attempt++) {
-    let res;
-    try {
-      res = await fetch(url, options);
-    } catch {
-      throw new Error(describeConnectionError(0, null));
+    let res, text;
+    // A request that never answers would leave whatever is waiting on it
+    // spinning forever. With a time limit, it fails instead, with a sentence
+    // that says so. `signal` lets the person stop it themselves.
+    const ctrl = new AbortController();
+    const onAbort = () => ctrl.abort();
+    if (signal) {
+      if (signal.aborted) ctrl.abort();
+      else signal.addEventListener("abort", onAbort);
     }
-    const text = await res.text();
+    const timer = timeoutMs ? setTimeout(() => ctrl.abort("timeout"), timeoutMs) : null;
+    try {
+      res = await fetch(url, { ...options, signal: ctrl.signal });
+      text = await res.text();
+    } catch {
+      if (signal && signal.aborted) { const e = new Error("Stopped."); e.stopped = true; throw e; }
+      if (ctrl.signal.aborted) throw new Error("Gemini took too long to answer. Try again later.");
+      throw new Error(describeConnectionError(0, null));
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onAbort);
+    }
     const json = safeParse(text, null);
     if (res.ok) return json || {};
     const retryable = AI_OVERLOAD_STATUSES.indexOf(res.status) !== -1;
@@ -6706,12 +6721,12 @@ const firebaseGeminiProvider = {
   // for; the safety-net model when the one asked for has been retired.
   lastModel: null,
   lastResponse: null,
-  async complete({ model, system, prompt, maxTokens = 4096, json: wantJson = false, allowTruncated = false, fallback = true, tools = null }) {
+  async complete({ model, system, prompt, maxTokens = 4096, json: wantJson = false, allowTruncated = false, fallback = true, tools = null, timeoutMs = 0, signal }) {
     const headers = await cloud.aiHeaders();
     const body = JSON.stringify(geminiBody({ system, prompt, maxTokens, wantJson, tools }));
     const ask = m => aiFetch(
       `${FIREBASE_AI_URL}${encodeURIComponent(FIREBASE_CONFIG.projectId)}/models/${encodeURIComponent(m)}:generateContent`,
-      { method: "POST", headers, body });
+      { method: "POST", headers, body }, { timeoutMs, signal });
     let used = model;
     let res;
     try {
@@ -6788,13 +6803,15 @@ function currentAIModel() {
 // Asks the model for one word. Resolves if it answered, throws the sentence
 // to show if it didn't. No safety net here: the point is to find out whether
 // this exact model answers.
-async function checkAIModel(model) {
+async function checkAIModel(model, { signal } = {}) {
   await firebaseGeminiProvider.complete({
     model,
     prompt: "Reply with the single word: ok",
     maxTokens: 256,
     allowTruncated: true,
-    fallback: false
+    fallback: false,
+    timeoutMs: 45000,
+    signal
   });
 }
 
@@ -6861,6 +6878,25 @@ function readModelsPage(res) {
   });
 }
 
+// What Google's reply said about reading the page, in a few words, for the
+// "Details" under a failed check: enough to tell "never tried" from "tried
+// and failed" from "read it but didn't say so".
+function describePageRead(res, model) {
+  const cand = (((res || {}).candidates) || [])[0] || {};
+  const meta = cand.urlContextMetadata || cand.url_context_metadata;
+  const list = meta ? (meta.urlMetadata || meta.url_metadata || []) : null;
+  const usage = (res || {}).usageMetadata || (res || {}).usage_metadata || {};
+  const toolTokens = usage.toolUsePromptTokenCount || usage.tool_use_prompt_token_count || 0;
+  const parts = [`Model: ${model || "unknown"}.`];
+  if (!meta) parts.push("No page-reading record in the reply.");
+  else if (!list.length) parts.push("Page-reading record was empty.");
+  else parts.push("Pages: " + list.map(u =>
+    `${u.retrievedUrl || u.retrieved_url || "?"} (${String(u.urlRetrievalStatus || u.url_retrieval_status || "no status").replace(/^URL_RETRIEVAL_STATUS_/, "")})`).join("; ") + ".");
+  parts.push(`Page tokens: ${toolTokens}.`);
+  if (cand.finishReason) parts.push(`Finish: ${cand.finishReason}.`);
+  return parts.join(" ");
+}
+
 // The generation number in a model ID: "gemini-4-carbon" is 4,
 // "gemini-2.5-pro" is 2.5. Null for an alias such as "gemini-flash-latest".
 function modelGeneration(id) {
@@ -6868,7 +6904,7 @@ function modelGeneration(id) {
   return m ? Number(m[1]) : null;
 }
 
-async function findBestAIModel() {
+async function findBestAIModel({ signal } = {}) {
   if (!cloud.user) throw new Error("Sign in to check for models.");
   const current = currentAIModel();
   const ask = model => firebaseGeminiProvider.complete({
@@ -6878,19 +6914,25 @@ async function findBestAIModel() {
     // Reading the page and thinking it over both draw on this ceiling.
     maxTokens: 8000,
     allowTruncated: true,
-    fallback: false
+    fallback: false,
+    timeoutMs: 75000,
+    signal
   });
+  // Reading a list is a quick job, so the fast Flash model does it first; the
+  // current model is only asked if Flash can't. Asking the most thorough
+  // model to read a long page made the check slow enough to look stuck.
   let raw;
   try {
-    raw = await ask(current);
-  } catch (err) {
-    // Not every model can read web pages. The safety-net model is asked
-    // instead before giving up.
-    if (current === AI_FALLBACK_MODEL) throw err;
     raw = await ask(AI_FALLBACK_MODEL);
+  } catch (err) {
+    if (err && err.stopped) throw err;
+    if (current === AI_FALLBACK_MODEL) throw err;
+    raw = await ask(current);
   }
   if (!readModelsPage(firebaseGeminiProvider.lastResponse)) {
-    throw new Error("Couldn't read Google's model list just now, so nothing changed. Try again later.");
+    const e = new Error("Couldn't read Google's model list just now, so nothing changed. Try again later.");
+    e.details = describePageRead(firebaseGeminiProvider.lastResponse, firebaseGeminiProvider.lastModel);
+    throw e;
   }
   const found = parseModelCheck(raw);
   if (!found) throw new Error("Couldn't make sense of Google's model list just now. Try again later.");
@@ -6901,8 +6943,9 @@ async function findBestAIModel() {
   }
   if (found.id === current) return { kind: "same", model: current, why: found.why };
   try {
-    await checkAIModel(found.id);
-  } catch {
+    await checkAIModel(found.id, { signal });
+  } catch (err) {
+    if (err && err.stopped) throw err;
     throw new Error(`Found ${aiModelLabel(found.id)}, but it didn't answer a test, so ILM is staying with ${aiModelLabel(current)}.`);
   }
   // Only an offer: nothing changes until you choose to use it.
@@ -11823,12 +11866,11 @@ function SettingsRow({ label, detail, onClick, danger, chevron = true, detailTon
     strokeWidth: "2", strokeLinecap: "round", strokeLinejoin: "round", style: { flexShrink: 0 }, "aria-hidden": "true"
   }, /*#__PURE__*/React.createElement("path", { d: "M9 6l6 6-6 6" })));
 }
-// The model every AI feature uses. The menu offers the default, your own pick
-// if you've made one, "Other…" to name any model, and "Check for updates",
+// The model every AI feature uses. The menu offers the default, a newer model
+// if you've chosen one from an update, and "Check for updates",
 // which asks Google's list for something better and offers it: nothing
 // changes until you choose "Use". After any change, one tiny request checks
 // the model answers; the row only says anything if it doesn't.
-const OTHER_MODEL = "__other__";
 const DEFAULT_MODEL_OPTION = "__default__";
 const CHECK_MODEL_OPTION = "__check__";
 
@@ -11836,13 +11878,11 @@ function SettingsModelRow() {
   useAIModel();
   // A pin that names the default is the same as no pin.
   const pinned = pinnedAIModel() === AI_DEFAULT_MODEL ? "" : pinnedAIModel();
-  const [other, setOther] = useState(false);
-  const [typed, setTyped] = useState("");
   const [problem, setProblem] = useState(null);
   const [checking, setChecking] = useState(false);
   const [offer, setOffer] = useState(null); // { kind, text, model? }
+  const stopRef = useRef(null);
   const model = pinned || AI_DEFAULT_MODEL;
-  const source = pinned ? "your pick" : "default";
 
   function test(m) {
     setProblem(null);
@@ -11856,25 +11896,25 @@ function SettingsModelRow() {
     const m = String(id || "").trim().replace(/^models\//, "");
     if (!m) return;
     saveAIModel(m === AI_DEFAULT_MODEL ? "" : m);
-    setOther(false);
-    setTyped("");
     setOffer(null);
     if (!tested) test(m);
   }
   async function checkForUpdates() {
-    setOther(false);
     setProblem(null);
     setOffer(null);
     if (!cloud.user) { setOffer({ kind: "failed", text: "Sign in to check for updates." }); return; }
     setChecking(true);
+    const ctrl = new AbortController();
+    stopRef.current = ctrl;
     try {
-      const r = await findBestAIModel();
+      const r = await findBestAIModel({ signal: ctrl.signal });
       setOffer(r.kind === "same"
         ? { kind: "same", text: `${aiModelLabel(r.model)} is still the best choice.` + (r.why ? ` ${r.why}` : "") }
         : { kind: "found", model: r.model, text: `${aiModelLabel(r.model)} is newer than ${aiModelLabel(r.previous)}.` + (r.why ? ` ${r.why}` : "") });
     } catch (err) {
-      setOffer({ kind: "failed", text: String((err && err.message) || "Couldn't check just now.") });
+      if (!(err && err.stopped)) setOffer({ kind: "failed", text: String((err && err.message) || "Couldn't check just now."), details: err && err.details });
     } finally {
+      stopRef.current = null;
       setChecking(false);
     }
   }
@@ -11899,7 +11939,7 @@ function SettingsModelRow() {
         React.createElement("span", {
           className: "settings-model-name",
           style: { fontSize: 12, color: INK_3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }
-        }, checking ? "Checking for updates\u2026" : `${aiModelLabel(model)} \u00b7 ${source}`)),
+        }, checking ? "Checking for updates\u2026" : aiModelLabel(model))),
       React.createElement("svg", {
         width: "14", height: "14", viewBox: "0 0 24 24", fill: "none", stroke: MUTED, strokeWidth: "2",
         strokeLinecap: "round", strokeLinejoin: "round", style: { flexShrink: 0 }, "aria-hidden": "true"
@@ -11911,58 +11951,28 @@ function SettingsModelRow() {
       React.createElement("select", {
         className: "settings-model-select",
         "aria-label": "AI model",
-        value: other ? OTHER_MODEL : pinned || DEFAULT_MODEL_OPTION,
+        value: pinned || DEFAULT_MODEL_OPTION,
         disabled: checking,
         onChange: e => {
           const v = e.target.value;
-          if (v === OTHER_MODEL) { setOther(true); setProblem(null); setOffer(null); }
-          else if (v === CHECK_MODEL_OPTION) checkForUpdates();
+          if (v === CHECK_MODEL_OPTION) checkForUpdates();
           else if (v === DEFAULT_MODEL_OPTION) use(AI_DEFAULT_MODEL);
           else use(v);
         },
         style: { position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0, cursor: "pointer", fontSize: 16 }
       },
-        React.createElement("option", { value: DEFAULT_MODEL_OPTION }, `${aiModelLabel(AI_DEFAULT_MODEL)} (default)`),
+        React.createElement("option", { value: DEFAULT_MODEL_OPTION }, aiModelLabel(AI_DEFAULT_MODEL)),
         pinned && React.createElement("option", { key: pinned, value: pinned }, aiModelLabel(pinned)),
-        React.createElement("option", { value: OTHER_MODEL }, "Other\u2026"),
         React.createElement("option", { value: CHECK_MODEL_OPTION }, "Check for updates\u2026"))
     ),
-    other && React.createElement("div", { style: { display: "flex", gap: 6 } },
-      React.createElement("input", {
-        className: "settings-model-input",
-        "aria-label": "Model name",
-        autoFocus: true,
-        value: typed,
-        spellCheck: false, autoCapitalize: "off", autoCorrect: "off",
-        placeholder: "Model name",
-        onChange: e => setTyped(e.target.value),
-        onKeyDown: e => {
-          if (e.key === "Enter") { e.preventDefault(); use(typed); }
-          if (e.key === "Escape") { e.preventDefault(); setOther(false); }
-        },
-        style: {
-          flex: 1, minWidth: 0, boxSizing: "border-box", border: `${PLAN_BORDER_W}px solid ${NEUTRAL_OUTLINE}`,
-          borderRadius: TILE_RADIUS, background: TILE_PLAN_FILL, padding: "6px 8px",
-          fontFamily: "inherit", fontSize: 13, color: INK, outline: "none"
-        }
-      }),
-      React.createElement("button", {
-        className: "settings-model-save",
-        onClick: () => use(typed),
-        disabled: !typed.trim(),
-        style: {
-          border: `${PLAN_BORDER_W}px solid ${typed.trim() ? ACCENT : NEUTRAL_OUTLINE}`, borderRadius: TILE_RADIUS,
-          background: "transparent", padding: "0 12px", fontSize: 12, fontWeight: 600, fontFamily: "inherit",
-          color: typed.trim() ? ACCENT : FAINT, cursor: typed.trim() ? "pointer" : "default"
-        }
-      }, "Save")),
-    // Google's own list of model names, for typing one under "Other…".
-    other && React.createElement("a", {
-      className: "settings-model-link",
-      href: AI_MODELS_PAGE, target: "_blank", rel: "noopener noreferrer",
-      style: { ...quiet, color: INK_3, textDecoration: "underline", textUnderlineOffset: 2, alignSelf: "flex-start" }
-    }, "Model names"),
     problem && React.createElement("div", { className: "settings-model-problem", style: quiet }, problem),
+    checking && React.createElement("div", { className: "settings-model-checking", style: quiet },
+      "Reading Google\u2019s model list. This can take up to a minute. ",
+      React.createElement("button", {
+        className: "settings-model-stop",
+        onClick: () => { if (stopRef.current) stopRef.current.abort(); },
+        style: { background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 12, color: INK_3, textDecoration: "underline", textUnderlineOffset: 2, cursor: "pointer" }
+      }, "Stop")),
     offer && React.createElement("div", {
       className: "settings-model-offer",
       style: { background: WASH, borderRadius: TILE_RADIUS, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 8 }
@@ -11974,10 +11984,14 @@ function SettingsModelRow() {
               `Use ${aiModelLabel(offer.model)}`),
             React.createElement("button", { className: "settings-model-keep", onClick: () => setOffer(null), style: smallBtn(false) },
               `Keep ${aiModelLabel(model)}`))
-        : React.createElement("button", {
+        : React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 6 } },
+          offer.details && React.createElement("details", { className: "settings-model-details", style: { fontSize: 11, lineHeight: 1.5, color: INK_3 } },
+            React.createElement("summary", { style: { cursor: "pointer" } }, "Details"),
+            React.createElement("div", { style: { marginTop: 4, userSelect: "text", wordBreak: "break-word" } }, offer.details)),
+          React.createElement("button", {
             onClick: () => setOffer(null),
             style: { alignSelf: "flex-start", background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 12, color: INK_3, textDecoration: "underline", textUnderlineOffset: 2, cursor: "pointer" }
-          }, "OK"))
+          }, "OK")))
   );
 }
 
@@ -14958,7 +14972,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v11.29.4";
+  const APP_VERSION = "v11.29.8";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
