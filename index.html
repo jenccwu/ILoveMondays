@@ -8851,6 +8851,10 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
   const earlier = latest.versions || [];
   const entry = viewing != null && earlier[viewing] ? earlier[viewing] : latest;
   const canEdit = canEditLatest && entry === latest;
+  // Switching versions starts the new one at the top, where the banner says
+  // which version it is; otherwise the change happens out of view.
+  const bodyRef = useRef(null);
+  useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = 0; }, [viewing]);
   const r = entry.reading || {};
   // A sneak peek is a draft of a season that hasn't happened yet. It is drained
   // of colour and of every place to write back: answering an insight is the
@@ -8861,7 +8865,9 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
   const canRespond = canEdit && !partial;
   const noteCount = Object.keys(entry.notes || {}).filter(k => String((entry.notes || {})[k] || "").trim()).length
     + ((entry.carriedNotes || []).length);
-  return React.createElement("div", { onClick: onClose, style: { ...MODAL_OVERLAY, alignItems: "flex-start", padding: "40px 20px" } },
+  // Above the Waypoints panel (1000-1100), which fills a phone's screen: at
+  // the usual modal layer the Waypoint opened behind it, out of sight.
+  return React.createElement("div", { onClick: onClose, style: { ...MODAL_OVERLAY, zIndex: 1200, alignItems: "flex-start", padding: "40px 20px" } },
     React.createElement("div", {
       onClick: e => e.stopPropagation(),
       style: {
@@ -8915,6 +8921,7 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
       ),
       // Body
       React.createElement("div", {
+        ref: bodyRef,
         style: { flex: 1, overflowY: "auto", padding: "24px 30px 26px" }
       },
         entry !== latest && React.createElement("div", {
@@ -15112,7 +15119,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v11.30.4";
+  const APP_VERSION = "v11.30.5";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
