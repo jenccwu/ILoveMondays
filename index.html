@@ -6761,6 +6761,9 @@ const firebaseGeminiProvider = {
 const AI_DEFAULT_MODEL = "gemini-4-carbon";
 const AI_FALLBACK_MODEL = "gemini-flash-latest";
 const AI_MODELS_PAGE = "https://firebase.google.com/docs/ai-logic/models";
+// The same page as plain text. Google's page reader failed on the full web
+// page (status ERROR); this copy is what Google publishes for tools to read.
+const AI_MODELS_PAGE_TEXT = "https://firebase.google.com/docs/ai-logic/models.md.txt";
 
 // Anything showing the model's name listens here, so a pick in Settings shows
 // up everywhere at once.
@@ -6837,7 +6840,7 @@ const MODEL_ID_UNSUITABLE = /(image|tts|live|audio|embed|preview|exp|latest|bana
 
 function buildModelCheckPrompt(current) {
   return [
-    `Read this page: ${AI_MODELS_PAGE}`,
+    `Read this page: ${AI_MODELS_PAGE_TEXT}`,
     "",
     "It lists the Gemini models available through Firebase AI Logic. Choose the single model best suited to writing a long, thoughtful, personal reflection on three months of someone's life: careful reasoning and good writing matter far more than speed or cost.",
     "",
@@ -6928,6 +6931,10 @@ async function findBestAIModel({ signal } = {}) {
     if (err && err.stopped) throw err;
     if (current === AI_FALLBACK_MODEL) throw err;
     raw = await ask(current);
+  }
+  // Flash answered but couldn't open the page: give the current model one try.
+  if (!readModelsPage(firebaseGeminiProvider.lastResponse) && current !== firebaseGeminiProvider.lastModel) {
+    try { raw = await ask(current); } catch (err) { if (err && err.stopped) throw err; }
   }
   if (!readModelsPage(firebaseGeminiProvider.lastResponse)) {
     const e = new Error("Couldn't read Google's model list just now, so nothing changed. Try again later.");
@@ -14972,7 +14979,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v11.29.8";
+  const APP_VERSION = "v11.29.9";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
