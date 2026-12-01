@@ -7633,7 +7633,7 @@ function waypointPresets(todayStr) {
   return [
     { key: "week", name: "Last week", span: makeSpan(lastMonday, dsAdd(lastMonday, 6), "week") },
     { key: "month", name: "Past month", span: makeSpan(dsAdd(end, -29), end, "month") },
-    { key: "quarter", name: "Past 3 months", span: makeSpan(dsAdd(end, -90), end, "quarter") },
+    { key: "quarter", name: "Past quarter", span: makeSpan(dsAdd(end, -90), end, "quarter") },
     { key: "year", name: "Past year", span: makeSpan(dsAdd(end, -364), end, "year") }
   ];
 }
@@ -7894,7 +7894,7 @@ If the input includes what they said they wanted from this span (their answer to
   s = swap(s, "\"carryover\": \"optional. only if a previous season is supplied: what it claimed, and what actually happened. empty string otherwise\",",
     `"carryover": "optional, ${z.carry}. only if a previous Waypoint is supplied: what it claimed or what they wanted, and what actually happened. empty string otherwise",
   "intentions": [ { "date": "YYYY-MM-DD", "text": "their exact words", "pillar": "<exact pillar name or empty>" } ],`);
-  s = swap(s, "  \"headline\": \"", "  \"title\": \"three to five words naming the span, like a chapter title: plain, specific, no colon, no quotation marks, never the dates\",\n  \"headline\": \"");
+  s = swap(s, "  \"headline\": \"", "  \"title\": \"three to five words naming the span, like a chapter title: plain, specific, sentence case (capitalize only the first word and proper names), no colon, no quotation marks, never the dates\",\n  \"headline\": \"");
   s = swap(s, "\"questions\": [\"two or three questions this season raises, unanswered\"]",
     `"questions": ["${z.questions.toLowerCase()} this span raises, unanswered"]`);
   s = swap(s, "QUESTIONS\nTwo or three, and they must be ANSWERABLE.",
@@ -9676,10 +9676,25 @@ function SeasonFooter({ entry, latest, earlier, viewing, onView, canEdit, busy, 
 // season's name, else the first words of its headline.
 function waypointTitle(w) {
   const r = (w && w.reading) || {};
-  if (r.title) return r.title;
+  if (r.title) return sentenceCase(r.title, r);
   if (seasonFromId(w.id)) return w.label;
   const h = String(r.headline || "").split(/[,;:\u2014]/)[0].trim().split(/\s+/);
   return h.length > 6 ? h.slice(0, 6).join(" ") + "\u2026" : h.join(" ") || w.label;
+}
+
+// Titles read as sentences, not headlines: "Quiet wins and an open door".
+// Older titles came back in Title Case, so a word after the first is lowered
+// unless the reading itself capitalizes it mid-sentence (a name, a place).
+function sentenceCase(title, r) {
+  const words = String(title || "").split(/\s+/).filter(Boolean);
+  if (words.length < 2) return words.join(" ");
+  const body = [r && r.headline, ...((r && r.sections) || []).map(x => x && (x.heading + " " + (x.body || x.text || "")))].filter(Boolean).join(" ");
+  const proper = new Set();
+  (body.match(/(?<=[^.!?\n\s]\s+)[A-Z][a-z\u00C0-\u024F'’]+/g) || []).forEach(wd => proper.add(wd));
+  return words.map((wd, i) => {
+    if (i === 0 || !/^[A-Z][a-z\u00C0-\u024F'’-]*[,;]?$/.test(wd) || wd === "I" || /^I['’]/.test(wd)) return wd;
+    return proper.has(wd.replace(/[,;]$/, "")) ? wd : wd.toLowerCase();
+  }).join(" ");
 }
 
 // Waypoints written before titles existed get one, once: Flash reads the
@@ -9690,7 +9705,7 @@ async function titleWaypoint(w) {
   const heads = (r.sections || []).map(s => s.heading).filter(Boolean).join("; ");
   const raw = await firebaseGeminiProvider.complete({
     model: AI_FALLBACK_MODEL,
-    prompt: `Here is the summary of a reflective look back over part of someone's life.\n\nHeadline: ${r.headline || ""}\nSections: ${heads}\n\nGive it a title of three to five words, like a chapter title: plain, specific, no colon, no quotation marks, no dates. Reply with the title only.`,
+    prompt: `Here is the summary of a reflective look back over part of someone's life.\n\nHeadline: ${r.headline || ""}\nSections: ${heads}\n\nGive it a title of three to five words, like a chapter title: plain, specific, sentence case (capitalize only the first word and proper names), no colon, no quotation marks, no dates. Reply with the title only.`,
     maxTokens: 2000,
     allowTruncated: true,
     fallback: true,
@@ -9718,13 +9733,35 @@ function TrailMark({ cls, peek }) {
 
 // How long a span is, in a word or two, for the trail.
 function spanLengthLabel(w) {
-  if (seasonFromId(w.id)) return "3 months";
+  if (seasonFromId(w.id)) return "Quarter";
   const d = spanDays(w);
   if (d === 7) return "Week";
   if (d >= 28 && d <= 31) return "Month";
-  if (d >= 89 && d <= 92) return "3 months";
+  if (d >= 89 && d <= 92) return "Quarter";
   if (d >= 364 && d <= 366) return "Year";
   return `${d} days`;
+}
+
+// Where a Waypoint sits on the trail, and which season it falls in. It sits
+// at its middle day, so a span that crosses seasons lands in the one holding
+// most of its days and the trail stays in order. A year sits at its end, or
+// it would sink into the middle of the trail.
+function trailAnchor(w) {
+  if (!w.start || !w.end) { const s = seasonFromId(w.id); if (s) w = { ...w, start: s.start, end: s.end }; }
+  if (!w.start || !w.end) return String(w.end || w.start || "");
+  const d = spanDays(w);
+  if (d > 200) return w.end;
+  return dsAdd(w.start, Math.floor((d - 1) / 2));
+}
+// Seasons by the traditional dates: spring Mar 20, summer Jun 21, fall
+// Sep 22, winter Dec 21. Winter crosses New Year's, so it names both years.
+function trailSeason(ds) {
+  const y = Number(ds.slice(0, 4)), md = ds.slice(5);
+  if (md >= "12-21") return { key: `${y}-winter`, label: `Winter ${y}\u2013${String(y + 1).slice(2)}` };
+  if (md < "03-20") return { key: `${y - 1}-winter`, label: `Winter ${y - 1}\u2013${String(y).slice(2)}` };
+  if (md < "06-21") return { key: `${y}-spring`, label: `Spring ${y}` };
+  if (md < "09-22") return { key: `${y}-summer`, label: `Summer ${y}` };
+  return { key: `${y}-fall`, label: `Fall ${y}` };
 }
 
 function SeasonsPanel({
@@ -9750,7 +9787,7 @@ function SeasonsPanel({
   const [customEnd, setCustomEnd] = useState("");
   const all = store.all();
   const saved = Object.keys(all).map(k => all[k]).filter(Boolean)
-    .sort((a, b) => String(b.end).localeCompare(String(a.end)) || String(b.generatedAt).localeCompare(String(a.generatedAt)));
+    .sort((a, b) => trailAnchor(b).localeCompare(trailAnchor(a)) || String(b.end).localeCompare(String(a.end)) || String(b.generatedAt).localeCompare(String(a.generatedAt)));
   const customSpan = customStart && customEnd && customStart <= customEnd ? makeSpan(customStart, customEnd, "custom") : null;
   const customReady = React.useMemo(
     () => (customSpan && choice === "custom" ? waypointReadiness(customSpan, todayStr, cats) : null),
@@ -9774,7 +9811,7 @@ function SeasonsPanel({
   const note = (txt, key) => React.createElement("div", { key, style: quiet }, txt);
 
   return React.createElement(React.Fragment, null,
-    React.createElement(PanelHeader, { title: "Waypoints", subtitle: "Look back, reflect, and consider the next leg", onClose: onClose }),
+    React.createElement(PanelHeader, { title: "Waypoints", subtitle: "Look back and consider the next leg", onClose: onClose }),
     React.createElement("div", {
       style: { flex: 1, overflowY: "auto", padding: "14px 16px 18px" }
     },
@@ -9783,6 +9820,7 @@ function SeasonsPanel({
       }, note("Sign in to write Waypoints.")),
 
       canEdit && React.createElement("div", { className: "waypoint-new", style: { display: "flex", flexDirection: "column", gap: 6, marginBottom: 22 } },
+        React.createElement("div", { style: { fontSize: 14, fontWeight: 600, lineHeight: 1.35, color: INK, padding: "0 2px", marginBottom: 2 } }, "New Waypoint"),
         React.createElement("div", { style: { display: "flex", gap: 8 } },
           React.createElement("select", {
             className: "waypoint-span",
@@ -9802,7 +9840,7 @@ function SeasonsPanel({
               background: "transparent", padding: "0 12px", fontSize: 13, fontWeight: 600, fontFamily: "inherit",
               color: canWrite ? ACCENT : FAINT, cursor: canWrite ? "pointer" : "default", whiteSpace: "nowrap"
             }
-          }, busyId ? "Dropping\u2026" : st && !st.complete ? "Sneak peek" : "Drop a pin")),
+          }, busyId ? "Dropping\u2026" : st && !st.complete ? "Sneak peek" : "Drop pin")),
         choice === "custom" && React.createElement("div", { style: { display: "flex", gap: 6, alignItems: "center" } },
           React.createElement("input", { type: "date", "aria-label": "Start date", value: customStart, max: todayStr, onChange: e => setCustomStart(e.target.value), style: { ...field, flex: 1, minWidth: 0 } }),
           React.createElement("span", { style: { fontSize: 12, color: MUTED } }, "to"),
@@ -9843,7 +9881,20 @@ function SeasonsPanel({
         }),
         saved.map((w, i) => {
           const peek = seasonEntryPartial(w);
-          return React.createElement("button", {
+          const season = trailSeason(trailAnchor(w));
+          const newSeason = i === 0 || trailSeason(trailAnchor(saved[i - 1])).key !== season.key;
+          return React.createElement(React.Fragment, { key: w.id },
+            // A season marker on the trail where the season changes: a small
+            // ring on the line and the season's name, in the accent.
+            newSeason && React.createElement("div", { className: "waypoint-season", style: { position: "relative", padding: "2px 0 20px" } },
+              React.createElement("div", {
+                "aria-hidden": "true",
+                style: { position: "absolute", left: -18, top: 4, width: 8, height: 8, borderRadius: "50%", background: PAPER, border: `2px solid ${ACCENT}` }
+              }),
+              React.createElement("div", {
+                style: { fontSize: 10, fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", color: ACCENT, lineHeight: "16px" }
+              }, season.label)),
+            React.createElement("button", {
             key: w.id,
             className: "waypoint-stop",
             onClick: () => onOpen(w.id),
@@ -9857,7 +9908,7 @@ function SeasonsPanel({
             React.createElement("div", { style: { fontSize: 14, fontWeight: 600, lineHeight: 1.35, color: peek ? INK_3 : INK } },
               fmtSpanDates(w),
               React.createElement("span", { style: { fontSize: 11, fontWeight: 400, color: MUTED } }, ` \u00b7 ${spanLengthLabel(w)}`)),
-            React.createElement("div", { style: { fontSize: 13, lineHeight: 1.45, marginTop: 2, color: INK_3 } }, waypointTitle(w)));
+            React.createElement("div", { style: { fontSize: 13, lineHeight: 1.45, marginTop: 2, color: INK_3 } }, waypointTitle(w))));
         }))
     )
   );
@@ -15567,7 +15618,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v12.1.2";
+  const APP_VERSION = "v12.1.6";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
