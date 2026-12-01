@@ -7614,6 +7614,9 @@ function fmtLongDate(ds) {
 function fmtSpanDates(span) {
   const sy = span.start.slice(0, 4), ey = span.end.slice(0, 4);
   if (sy !== ey) return `${fmtLongDate(span.start)} \u2013 ${fmtLongDate(span.end)}`;
+  if (span.start === span.end) return fmtShortDate(span.start);
+  // Same month: the month once, "Nov 1\u201330". Across months, both: "Nov 30 \u2013 Dec 6".
+  if (span.start.slice(0, 7) === span.end.slice(0, 7)) return `${fmtShortDate(span.start)}\u2013${Number(span.end.slice(8, 10))}`;
   return `${fmtShortDate(span.start)} \u2013 ${fmtShortDate(span.end)}`;
 }
 function makeSpan(start, end, kind) {
@@ -9703,7 +9706,7 @@ function TrailMark({ cls, peek }) {
   const tone = { week: 0.4, month: 0.65, quarter: 0.9, year: 1 }[cls] || 0.9;
   return React.createElement("svg", {
     "aria-hidden": "true", width: "16", height: "16", viewBox: "0 0 24 24",
-    style: { position: "absolute", left: -21, top: 1, opacity: peek ? 1 : tone }
+    style: { position: "absolute", left: -21, top: 2, opacity: peek ? 1 : tone }
   }, React.createElement("path", {
     fillRule: "evenodd",
     fill: peek ? PAPER : ACCENT,
@@ -9850,8 +9853,11 @@ function SeasonsPanel({
             }
           },
             React.createElement(TrailMark, { cls: seasonFromId(w.id) ? "quarter" : spanClass(w), peek }),
-            React.createElement("div", { style: { fontSize: 11, color: MUTED } }, `${fmtSpanDates(w)} \u00b7 ${spanLengthLabel(w)}`),
-            React.createElement("div", { style: { fontSize: 14, fontWeight: 500, lineHeight: 1.4, marginTop: 2, color: peek ? INK_3 : INK_2 } }, waypointTitle(w)));
+            // The date leads; the title is the quieter line under it.
+            React.createElement("div", { style: { fontSize: 14, fontWeight: 600, lineHeight: 1.35, color: peek ? INK_3 : INK } },
+              fmtSpanDates(w),
+              React.createElement("span", { style: { fontSize: 11, fontWeight: 400, color: MUTED } }, ` \u00b7 ${spanLengthLabel(w)}`)),
+            React.createElement("div", { style: { fontSize: 13, lineHeight: 1.45, marginTop: 2, color: INK_3 } }, waypointTitle(w)));
         }))
     )
   );
@@ -15561,7 +15567,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v12.1.1";
+  const APP_VERSION = "v12.1.2";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
