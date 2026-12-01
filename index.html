@@ -7886,6 +7886,7 @@ If the input includes what they said they wanted from this span (their answer to
   s = swap(s, "\"carryover\": \"optional. only if a previous season is supplied: what it claimed, and what actually happened. empty string otherwise\",",
     `"carryover": "optional, ${z.carry}. only if a previous Waypoint is supplied: what it claimed or what they wanted, and what actually happened. empty string otherwise",
   "intentions": [ { "date": "YYYY-MM-DD", "text": "their exact words", "pillar": "<exact pillar name or empty>" } ],`);
+  s = swap(s, "  \"headline\": \"", "  \"title\": \"three to five words naming the span, like a chapter title: plain, specific, no colon, no quotation marks, never the dates\",\n  \"headline\": \"");
   s = swap(s, "\"questions\": [\"two or three questions this season raises, unanswered\"]",
     `"questions": ["${z.questions.toLowerCase()} this span raises, unanswered"]`);
   s = swap(s, "QUESTIONS\nTwo or three, and they must be ANSWERABLE.",
@@ -8177,6 +8178,8 @@ function parseSeasonJSON(raw, knownPillars = [], { min = SEASON_ESTABLISHED_MIN,
   parsed.sections = Array.isArray(parsed.sections) ? parsed.sections : [];
   parsed.questions = Array.isArray(parsed.questions) ? parsed.questions : [];
   parsed.headline = String(parsed.headline || "");
+  // A chapter title for the Waypoints timeline: a few words, no dates.
+  parsed.title = String(parsed.title || "").replace(/["“”]/g, "").replace(/[.:]+$/, "").split(/\s+/).filter(Boolean).slice(0, 7).join(" ");
   parsed.carryover = String(parsed.carryover || "");
   parsed.pillarNotes = parsed.pillarNotes && typeof parsed.pillarNotes === "object" ? parsed.pillarNotes : {};
   // Questions arrive as plain strings; they are objects here so each can hold
@@ -8454,6 +8457,15 @@ function useSeasonsStore(canEdit) {
       return commit({
         ...state,
         readings: { ...(state.readings || {}), [seasonId]: { ...cur, actions: { ...actions, items: [...(actions.items || []), item] } } }
+      });
+    },
+    // A short title for a Waypoint written before Waypoints had one.
+    setTitle(seasonId, title) {
+      const cur = (state.readings || {})[seasonId];
+      if (!cur || !title) return state;
+      return commit({
+        ...state,
+        readings: { ...(state.readings || {}), [seasonId]: { ...cur, reading: { ...(cur.reading || {}), title } } }
       });
     },
     markApplied(seasonId, key, value = true) {
@@ -9665,11 +9677,58 @@ function SeasonFooter({ entry, latest, earlier, viewing, onView, canEdit, busy, 
 // ---------------------------------------------------------------------------
 // SeasonsPanel (Waypoints)
 //
-// Two parts. "Write a Waypoint": the spans on offer, each saying how much
-// there is to go on before you pick it; picking one opens it to show the
-// details and the button that writes it. "Your Waypoints": every one written,
-// newest first, its headline on the card, so the list is itself a look back.
+// Writing a new Waypoint is one line: pick a span, drop a pin. Below it, every
+// Waypoint you've written sits on a trail, newest first, the way the icon
+// draws it: a pin for three months or more, a dot for a month, a small tick
+// for a week. Each stop is its dates and a short title; tap to open it.
 // ---------------------------------------------------------------------------
+
+// A Waypoint's title on the trail: the one it was written with, else the
+// season's name, else the first words of its headline.
+function waypointTitle(w) {
+  const r = (w && w.reading) || {};
+  if (r.title) return r.title;
+  if (seasonFromId(w.id)) return w.label;
+  const h = String(r.headline || "").split(/[,;:\u2014]/)[0].trim().split(/\s+/);
+  return h.length > 6 ? h.slice(0, 6).join(" ") + "\u2026" : h.join(" ") || w.label;
+}
+
+// Waypoints written before titles existed get one, once: Flash reads the
+// headline and section headings and names the span in a few words. Cheap and
+// quick; until it answers, the trail shows the first words of the headline.
+async function titleWaypoint(w) {
+  const r = (w && w.reading) || {};
+  const heads = (r.sections || []).map(s => s.heading).filter(Boolean).join("; ");
+  const raw = await firebaseGeminiProvider.complete({
+    model: AI_FALLBACK_MODEL,
+    prompt: `Here is the summary of a reflective look back over part of someone's life.\n\nHeadline: ${r.headline || ""}\nSections: ${heads}\n\nGive it a title of three to five words, like a chapter title: plain, specific, no colon, no quotation marks, no dates. Reply with the title only.`,
+    maxTokens: 2000,
+    allowTruncated: true,
+    fallback: true,
+    timeoutMs: 45000
+  });
+  return String(raw || "").split("\n")[0].replace(/["“”*]/g, "").replace(/[.:]+$/, "").trim().split(/\s+/).slice(0, 7).join(" ");
+}
+
+// The mark on the trail for each length of span.
+function TrailMark({ cls }) {
+  if (cls === "week") return React.createElement("span", {
+    "aria-hidden": "true",
+    style: { position: "absolute", left: -18, top: 8, width: 12, height: 2, borderRadius: 1, background: INK_3 }
+  });
+  if (cls === "month") return React.createElement("span", {
+    "aria-hidden": "true",
+    style: { position: "absolute", left: -16, top: 5, width: 8, height: 8, borderRadius: "50%", background: INK }
+  });
+  return React.createElement("svg", {
+    "aria-hidden": "true", width: "16", height: "16", viewBox: "0 0 24 24",
+    style: { position: "absolute", left: -20, top: 0, color: INK }
+  }, React.createElement("path", {
+    fillRule: "evenodd", fill: "currentColor",
+    d: "M12 21.5 C12 21.5 4.6 14.4 4.6 9.2 A7.4 7.4 0 0 1 19.4 9.2 C19.4 14.4 12 21.5 12 21.5Z M12 6.4 A2.8 2.8 0 1 0 12 12 A2.8 2.8 0 1 0 12 6.4Z"
+  }));
+}
+
 function SeasonsPanel({
   options,
   store,
@@ -9685,7 +9744,7 @@ function SeasonsPanel({
   onOpenSettings,
   onClose
 }) {
-  const [openKey, setOpenKey] = useState(null);
+  const [choice, setChoice] = useState("week");
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
   const all = store.all();
@@ -9693,150 +9752,113 @@ function SeasonsPanel({
     .sort((a, b) => String(b.end).localeCompare(String(a.end)) || String(b.generatedAt).localeCompare(String(a.generatedAt)));
   const customSpan = customStart && customEnd && customStart <= customEnd ? makeSpan(customStart, customEnd, "custom") : null;
   const customReady = React.useMemo(
-    () => (customSpan && openKey === "custom" ? waypointReadiness(customSpan, todayStr, cats) : null),
-    [customStart, customEnd, openKey]);
+    () => (customSpan && choice === "custom" ? waypointReadiness(customSpan, todayStr, cats) : null),
+    [customStart, customEnd, choice]);
+  const preset = options.find(o => o.key === choice);
+  const span = choice === "custom" ? customSpan : preset && preset.span;
+  const st = choice === "custom" ? customReady : preset && preset.readiness;
 
+  const quiet = { fontSize: 12, lineHeight: 1.55, color: INK_2 };
   const linkBtn = {
     background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 12, fontWeight: 600,
     color: ACCENT, textDecoration: "underline", textDecorationColor: ACCENT_LINE, textUnderlineOffset: 3, cursor: "pointer"
   };
-  const countsLine = st => `${st.events} ${st.events === 1 ? "activity" : "activities"}, ${st.done} done \u00b7 ${st.reflections} ${st.reflections === 1 ? "reflection" : "reflections"}`;
-  const writeBtn = (span, st) => {
-    const busy = busyId === span.id;
-    const label = busy ? "Writing\u2026" : st.complete ? "Write Waypoint" : "Sneak peek";
-    return React.createElement("button", {
-      className: "waypoint-write",
-      onClick: () => onGenerate(span),
-      disabled: Boolean(busyId),
-      style: {
-        border: `${PLAN_BORDER_W}px solid ${busyId ? NEUTRAL_OUTLINE : ACCENT}`, borderRadius: TILE_RADIUS,
-        background: "transparent", padding: "5px 12px", fontSize: 12, fontWeight: 600, fontFamily: "inherit",
-        color: busyId ? FAINT : ACCENT, cursor: busyId ? "default" : "pointer", alignSelf: "flex-start"
-      }
-    }, label);
+  const field = {
+    fontFamily: "inherit", fontSize: 13, padding: "6px 8px", border: `${PLAN_BORDER_W}px solid ${NEUTRAL_OUTLINE}`,
+    borderRadius: TILE_RADIUS, background: TILE_PLAN_FILL, color: INK, boxSizing: "border-box"
   };
-  // What opens under a span once it's picked: what there is, what it means,
-  // and the way to write it.
-  const details = (span, st) => {
-    const existing = store.get(span.id);
-    const suggestions = st.enough && st.reflectionLevel !== "plenty" ? reflectionSuggestions(st.data, cats, 5) : [];
-    const note = (txt, key) => React.createElement("div", { key, style: { fontSize: 12, lineHeight: 1.55, color: INK_2 } }, txt);
-    return React.createElement("div", {
-      className: "waypoint-details",
-      style: { display: "flex", flexDirection: "column", gap: 8, marginTop: 8, paddingTop: 8, borderTop: `1px solid ${HAIRLINE}` },
-      onClick: e => e.stopPropagation()
-    },
-      st.weeks < st.totalWeeks && st.enough && note(`Activities planned in ${st.weeks} of ${st.totalWeeks} weeks.`, "cov"),
-      st.bunched && note("Most of your activity is in one week.", "bunch"),
-      !st.enough && note(st.comeBack
-        ? `Not enough planned yet. Come back around ${fmtShortDate(st.comeBack)}.`
-        : spanClass(span) === "week"
-          ? "Not enough planned this week to write from: a Waypoint needs activities on at least 3 days."
-          : `Not enough planned in this span to write from: a Waypoint needs activities in at least half its weeks (${Math.ceil(st.totalWeeks / 2)} of ${st.totalWeeks}).`, "thin"),
-      st.enough && !st.complete && note("This span isn't over yet, so this will be a sneak peek.", "peek"),
-      existing && note(React.createElement(React.Fragment, null, "You have a Waypoint for these dates. ",
-        React.createElement("button", { onClick: () => onOpen(span.id), style: linkBtn }, "Open it"),
-        " \u00b7 writing again adds a new version."), "have"),
-      suggestions.length > 0 && React.createElement("div", { key: "reflect", style: { display: "flex", flexDirection: "column", gap: 4 } },
-        note(st.reflectionLevel === "none"
-          ? "No reflections in this span yet, so the Waypoint will be about what you did. Reflecting on a few of these first makes it richer:"
-          : `Only ${st.reflections} ${st.reflections === 1 ? "reflection" : "reflections"} in this span. Reflecting on a few of these first makes it richer:`, "rintro"),
-        suggestions.map((it, i) => React.createElement("button", {
-          key: i,
-          className: "waypoint-reflect-item",
-          onClick: () => onReflectItem(it),
-          style: {
-            display: "block", width: "100%", textAlign: "left", background: WASH, border: "none", borderRadius: TILE_RADIUS,
-            padding: "6px 9px", fontFamily: "inherit", fontSize: 12, lineHeight: 1.45, color: INK_2, cursor: "pointer"
-          }
-        },
-          React.createElement("span", { style: { color: MUTED } }, `${fmtShortDate(it.ds)} \u00b7 `),
-          it.text,
-          it.pillars.length > 0 && React.createElement("span", { style: { color: MUTED } }, ` \u00b7 ${it.pillars.join(", ")}`)))),
-      st.enough && aiReady && canEdit && writeBtn(span, st),
-      st.enough && suggestions.length > 0 && aiReady && canEdit &&
-        React.createElement("div", { style: { fontSize: 11, color: MUTED } }, "Or write it now; the suggestions are optional."),
-      error && error.id === span.id && React.createElement("div", {
-        style: { fontSize: 11, lineHeight: 1.5, color: INK_2, paddingTop: 6, borderTop: `1px solid ${HAIRLINE}` }
-      }, error.message)
-    );
-  };
-  const optionCard = (key, name, span, st, extra) => {
-    const open = openKey === key;
-    return React.createElement("div", {
-      key,
-      className: "waypoint-option",
-      onClick: () => setOpenKey(open ? null : key),
-      style: {
-        border: `${PLAN_BORDER_W}px solid ${open ? NEUTRAL_OUTLINE : HAIRLINE}`, borderRadius: TILE_RADIUS,
-        background: open ? TILE_PLAN_FILL : "transparent", padding: "9px 11px", marginBottom: 6, cursor: "pointer"
-      }
-    },
-      React.createElement("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 } },
-        React.createElement("div", { style: { fontSize: 13, fontWeight: 700, color: INK } }, name),
-        span && React.createElement("div", { style: { fontSize: 11, color: MUTED, flexShrink: 0 } }, fmtSpanDates(span))),
-      st && React.createElement("div", { style: { fontSize: 11, color: MUTED, marginTop: 2 } }, countsLine(st)),
-      extra,
-      open && span && st && details(span, st)
-    );
-  };
+  const canWrite = Boolean(span && st && st.enough && aiReady && canEdit && !busyId);
+  const suggestions = span && st && st.enough && st.reflectionLevel !== "plenty" ? reflectionSuggestions(st.data, cats, 5) : [];
+  const existing = span ? store.get(span.id) : null;
+  const note = (txt, key) => React.createElement("div", { key, style: quiet }, txt);
 
   return React.createElement(React.Fragment, null,
-    React.createElement(PanelHeader, {
-      eyebrow: "Waypoints",
-      title: "Where your time has taken you",
-      subtitle: "Look back, reflect, and choose the next leg",
-      onClose: onClose
-    }),
+    React.createElement(PanelHeader, { title: "Waypoints", onClose: onClose }),
     React.createElement("div", {
       style: { flex: 1, overflowY: "auto", padding: "14px 16px 18px" }
     },
       !aiReady && canEdit && React.createElement("div", {
         style: { background: WASH, border: `1px solid ${HAIRLINE}`, borderRadius: TILE_RADIUS, padding: "10px 11px", marginBottom: 14 }
-      }, React.createElement("div", { style: { fontSize: 12, lineHeight: 1.5, color: INK_2 } }, "Sign in to write Waypoints.")),
+      }, note("Sign in to write Waypoints.")),
 
-      canEdit && React.createElement("div", { style: { fontSize: 11, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: MUTED, margin: "2px 2px 8px" } }, "Write a Waypoint"),
-      canEdit && options.map(o => optionCard(o.key, o.name, o.span, o.readiness)),
-      canEdit && optionCard("custom", "Custom dates", customSpan, customReady,
-        openKey === "custom" && React.createElement("div", {
-          onClick: e => e.stopPropagation(),
-          style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginTop: 8 }
-        },
-          React.createElement("input", { type: "date", "aria-label": "Start date", value: customStart, max: todayStr, onChange: e => setCustomStart(e.target.value),
-            style: { fontFamily: "inherit", fontSize: 13, padding: "4px 6px", border: `${PLAN_BORDER_W}px solid ${NEUTRAL_OUTLINE}`, borderRadius: TILE_RADIUS, background: TILE_PLAN_FILL, color: INK } }),
+      canEdit && React.createElement("div", { className: "waypoint-new", style: { display: "flex", flexDirection: "column", gap: 6, marginBottom: 22 } },
+        React.createElement("div", { style: { display: "flex", gap: 8 } },
+          React.createElement("select", {
+            className: "waypoint-span",
+            "aria-label": "Span",
+            value: choice,
+            onChange: e => setChoice(e.target.value),
+            style: { ...field, flex: 1, minWidth: 0, cursor: "pointer" }
+          },
+            options.map(o => React.createElement("option", { key: o.key, value: o.key }, o.name)),
+            React.createElement("option", { value: "custom" }, "Custom dates\u2026")),
+          React.createElement("button", {
+            className: "waypoint-write",
+            onClick: () => canWrite && onGenerate(span),
+            disabled: !canWrite,
+            style: {
+              border: `${PLAN_BORDER_W}px solid ${canWrite ? ACCENT : NEUTRAL_OUTLINE}`, borderRadius: TILE_RADIUS,
+              background: "transparent", padding: "0 12px", fontSize: 13, fontWeight: 600, fontFamily: "inherit",
+              color: canWrite ? ACCENT : FAINT, cursor: canWrite ? "pointer" : "default", whiteSpace: "nowrap"
+            }
+          }, busyId ? "Dropping\u2026" : st && !st.complete ? "Sneak peek" : "Drop a pin")),
+        choice === "custom" && React.createElement("div", { style: { display: "flex", gap: 6, alignItems: "center" } },
+          React.createElement("input", { type: "date", "aria-label": "Start date", value: customStart, max: todayStr, onChange: e => setCustomStart(e.target.value), style: { ...field, flex: 1, minWidth: 0 } }),
           React.createElement("span", { style: { fontSize: 12, color: MUTED } }, "to"),
-          React.createElement("input", { type: "date", "aria-label": "End date", value: customEnd, min: customStart || undefined, onChange: e => setCustomEnd(e.target.value),
-            style: { fontFamily: "inherit", fontSize: 13, padding: "4px 6px", border: `${PLAN_BORDER_W}px solid ${NEUTRAL_OUTLINE}`, borderRadius: TILE_RADIUS, background: TILE_PLAN_FILL, color: INK } }))),
-      aiReady && canEdit && React.createElement(AIModelNote, { onOpenSettings, style: { margin: "6px 2px 18px" } }),
+          React.createElement("input", { type: "date", "aria-label": "End date", value: customEnd, min: customStart || undefined, onChange: e => setCustomEnd(e.target.value), style: { ...field, flex: 1, minWidth: 0 } })),
+        span && st && React.createElement("div", { style: { fontSize: 11, color: MUTED, padding: "0 2px" } },
+          `${fmtSpanDates(span)} \u00b7 ${st.events} ${st.events === 1 ? "activity" : "activities"} \u00b7 ${st.reflections} ${st.reflections === 1 ? "reflection" : "reflections"}`),
+        span && st && st.weeks < st.totalWeeks && st.enough && note(`Activities planned in ${st.weeks} of ${st.totalWeeks} weeks.`, "cov"),
+        span && st && st.bunched && note("Most of your activity is in one week.", "bunch"),
+        span && st && !st.enough && note(st.comeBack
+          ? `Not enough planned yet. Come back around ${fmtShortDate(st.comeBack)}.`
+          : spanClass(span) === "week"
+            ? "Not enough planned to write from: a Waypoint needs activities on at least 3 days."
+            : `Not enough planned to write from: a Waypoint needs activities in at least half its weeks (${Math.ceil(st.totalWeeks / 2)} of ${st.totalWeeks}).`, "thin"),
+        existing && note(React.createElement(React.Fragment, null, "You have one for these dates. ",
+          React.createElement("button", { onClick: () => onOpen(span.id), style: linkBtn }, "Open it"),
+          " \u00b7 another adds a new version."), "have"),
+        suggestions.length > 0 && React.createElement("div", { key: "reflect", style: { display: "flex", flexDirection: "column", gap: 4, marginTop: 4 } },
+          note(st.reflectionLevel === "none"
+            ? "No reflections in this span yet. Reflecting on a few first makes it richer:"
+            : `Only ${st.reflections} ${st.reflections === 1 ? "reflection" : "reflections"} here. Reflecting on a few first makes it richer:`, "rintro"),
+          suggestions.map((it, i) => React.createElement("button", {
+            key: i,
+            className: "waypoint-reflect-item",
+            onClick: () => onReflectItem(it),
+            style: {
+              display: "block", width: "100%", textAlign: "left", background: WASH, border: "none", borderRadius: TILE_RADIUS,
+              padding: "6px 9px", fontFamily: "inherit", fontSize: 12, lineHeight: 1.45, color: INK_2, cursor: "pointer"
+            }
+          },
+            React.createElement("span", { style: { color: MUTED } }, `${fmtShortDate(it.ds)} \u00b7 `),
+            it.text))),
+        error && span && error.id === span.id && note(error.message, "err"),
+        aiReady && React.createElement(AIModelNote, { onOpenSettings, style: { marginTop: 4, padding: "0 2px" } })),
 
-      React.createElement("div", { style: { fontSize: 11, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: MUTED, margin: "8px 2px 8px" } }, "Your Waypoints"),
       saved.length === 0 && React.createElement("div", { style: { fontSize: 13, lineHeight: 1.6, color: MUTED, padding: "2px 2px 8px" } },
-        "None yet. The first one you write will be kept here, with everything you write back on it."),
-      saved.map(w => {
-        const peek = seasonEntryPartial(w);
-        const headline = String((w.reading || {}).headline || "").trim();
-        const n = Object.keys(w.notes || {}).filter(k => String((w.notes || {})[k] || "").trim()).length;
-        const versions = (w.versions || []).length;
-        return React.createElement("div", {
-          key: w.id,
-          className: "waypoint-card",
-          onClick: () => onOpen(w.id),
-          style: {
-            border: `${PLAN_BORDER_W}px solid ${peek ? HAIRLINE : NEUTRAL_OUTLINE}`,
-            borderLeft: `4px solid ${peek ? NEUTRAL_OUTLINE : ACCENT}`,
-            borderRadius: TILE_RADIUS, background: peek ? "transparent" : TILE_PLAN_FILL,
-            padding: "10px 11px", marginBottom: 8, cursor: "pointer"
-          }
-        },
-          React.createElement("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 } },
-            React.createElement("div", { style: { fontSize: 13, fontWeight: 700, color: INK } }, w.label),
-            React.createElement("div", { style: { fontSize: 11, color: MUTED, flexShrink: 0 } },
-              [peek ? "Sneak peek" : "", n ? `${n} ${n === 1 ? "reflection" : "reflections"}` : "", versions ? `${versions + 1} versions` : ""].filter(Boolean).join(" \u00b7 "))),
-          w.kind !== "week" && !seasonFromId(w.id) && React.createElement("div", { style: { fontSize: 11, color: MUTED, marginTop: 1 } }, spanDays(w) + " days"),
-          seasonFromId(w.id) && React.createElement("div", { style: { fontSize: 11, color: MUTED, marginTop: 1 } }, fmtSpanDates(w)),
-          headline && !peek && React.createElement("div", { className: "season-shelf-headline", style: { fontSize: 13, lineHeight: 1.55, color: INK_2, marginTop: 4 } }, headline)
-        );
-      })
+        "Your Waypoints will appear here, newest first."),
+      saved.length > 0 && React.createElement("div", { className: "waypoint-trail", style: { position: "relative", paddingLeft: 26 } },
+        // The trail itself, dotted like the icon's.
+        React.createElement("div", {
+          "aria-hidden": "true",
+          style: { position: "absolute", left: 13, top: 6, bottom: 6, borderLeft: `2px dotted ${NEUTRAL_OUTLINE}` }
+        }),
+        saved.map(w => {
+          const peek = seasonEntryPartial(w);
+          return React.createElement("button", {
+            key: w.id,
+            className: "waypoint-stop",
+            onClick: () => onOpen(w.id),
+            style: {
+              position: "relative", display: "block", width: "100%", textAlign: "left", background: "none", border: "none",
+              padding: "0 0 16px", fontFamily: "inherit", cursor: "pointer"
+            }
+          },
+            React.createElement(TrailMark, { cls: seasonFromId(w.id) ? "quarter" : spanClass(w) }),
+            React.createElement("div", { style: { fontSize: 11, color: MUTED } }, fmtSpanDates(w)),
+            React.createElement("div", { style: { fontSize: 14, fontWeight: 600, lineHeight: 1.35, color: peek ? INK_3 : INK } }, waypointTitle(w)));
+        }))
     )
   );
 }
@@ -10575,7 +10597,9 @@ function buildExportPayload(snapshot, { name, now = new Date() } = {}) {
   return out;
 }
 function exportFilename(now = new Date()) {
-  return `i-love-mondays-backup-${now.toISOString().slice(0, 10)}.json`;
+  // Your own date, not Greenwich's: an evening backup in California is
+  // already tomorrow in UTC.
+  return `i-love-mondays-backup-${ymd(now)}.json`;
 }
 // A file is a backup if it carries at least one planner key. Anything else
 // (a different app's JSON, an empty object) is turned away before it can
@@ -15165,6 +15189,21 @@ function Planner() {
   const totalFilled = displayCats.reduce((s, cat) => isTend(cat.id) ? s : s + dates.filter(d => entriesForCell(displayEntries, ymd(d), cat.id).length > 0).length, 0);
   const colTemplate = `${LABEL_W}px repeat(7,minmax(0,1fr))`;
   const weekStart = ymd(dates[0]);
+  // Untitled Waypoints get a short title the first time the panel shows them.
+  const titlingRef = useRef(false);
+  useEffect(() => {
+    if (!(sidebarOpen && sidebarTab === "seasons") || !isOwnView || !cloud.user || titlingRef.current) return;
+    const all = seasonsStore.all();
+    const todo = Object.keys(all).map(k => all[k]).filter(w => w && w.reading && w.reading.headline && !w.reading.title && !seasonFromId(w.id));
+    if (!todo.length) return;
+    titlingRef.current = true;
+    (async () => {
+      for (const w of todo) {
+        try { const title = await titleWaypoint(w); if (title) seasonsStore.setTitle(w.id, title); } catch {}
+      }
+      titlingRef.current = false;
+    })();
+  }, [sidebarOpen, sidebarTab, isOwnView]);
   // Opens the reflection "Reflect on these" asked for, once the planner has
   // moved to the week it belongs to (see reflectOnPastItem).
   useEffect(() => {
@@ -15529,7 +15568,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v11.30.6";
+  const APP_VERSION = "v11.30.7";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
