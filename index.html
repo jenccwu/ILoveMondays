@@ -9838,7 +9838,7 @@ function SeasonsPanel({
           "aria-hidden": "true",
           style: { position: "absolute", left: 13, top: 6, bottom: 6, borderLeft: `2px dotted ${ACCENT_LINE}` }
         }),
-        saved.map(w => {
+        saved.map((w, i) => {
           const peek = seasonEntryPartial(w);
           return React.createElement("button", {
             key: w.id,
@@ -9846,12 +9846,12 @@ function SeasonsPanel({
             onClick: () => onOpen(w.id),
             style: {
               position: "relative", display: "block", width: "100%", textAlign: "left", background: "none", border: "none",
-              padding: "0 0 16px", fontFamily: "inherit", cursor: "pointer"
+              padding: i === saved.length - 1 ? "0 0 16px" : "0 0 28px", fontFamily: "inherit", cursor: "pointer"
             }
           },
             React.createElement(TrailMark, { cls: seasonFromId(w.id) ? "quarter" : spanClass(w), peek }),
             React.createElement("div", { style: { fontSize: 11, color: MUTED } }, `${fmtSpanDates(w)} \u00b7 ${spanLengthLabel(w)}`),
-            React.createElement("div", { style: { fontSize: 14, fontWeight: 600, lineHeight: 1.35, color: peek ? INK_3 : INK } }, waypointTitle(w)));
+            React.createElement("div", { style: { fontSize: 14, fontWeight: 500, lineHeight: 1.4, marginTop: 2, color: peek ? INK_3 : INK_2 } }, waypointTitle(w)));
         }))
     )
   );
@@ -15561,7 +15561,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v11.30.11";
+  const APP_VERSION = "v12.1.1";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
