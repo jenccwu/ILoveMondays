@@ -6872,9 +6872,11 @@ function saveAIModelList(list) {
   db.writeRaw(K.aiModelList, JSON.stringify(list.map(m => ({ id: m.id, tag: m.tag }))));
   notifyAIModel();
 }
-// The most capable model on offer: what ILM uses until you pick the other.
+// What ILM uses until you pick another: Flash. Its writing picks a few
+// threads and links them into a story, where the bigger models tend to
+// tally, and it's the fastest and least busy.
 function recommendedAIModel() {
-  return aiModelList()[0].id;
+  return AI_FALLBACK_MODEL;
 }
 // Flash is always on offer too, after the pair. It's Google's `-latest`
 // alias, so it moves to each new Flash release by itself and never needs
@@ -6890,7 +6892,9 @@ function aiModelTag(id) {
 // What to ask when `model` is busy or retired: the other model on offer,
 // then the last-resort Flash alias.
 function aiBackupsFor(model) {
-  const others = aiModelList().map(m => m.id).filter(id => id !== model);
+  // Flash's backups go faster-first: the second model, then the first.
+  const ids = aiModelList().map(m => m.id);
+  const others = (model === AI_FALLBACK_MODEL ? ids.slice().reverse() : ids).filter(id => id !== model);
   return [...others, AI_FALLBACK_MODEL].filter((id, i, a) => id !== model && a.indexOf(id) === i);
 }
 
@@ -7081,10 +7085,9 @@ async function findBestAIModel({ signal } = {}) {
       throw new Error(`Found ${aiModelLabel(m.id)}, but it didn't answer a test, so nothing changed.`);
     }
   }
-  // Your selection stays as it was: if you were simply using the first model,
-  // that choice is kept by name, so a new model is offered, not switched to.
+  // Your selection stays as it was: Flash by default, or the model you picked.
+  // A new model is offered, never switched to.
   const using = currentAIModel();
-  if (!same && !pinnedAIModel()) saveAIModel(using);
   saveAIModelList([found.best, found.backup]);
   return { kind: same ? "same" : "updated", list: [found.best, found.backup], using };
 }
@@ -7761,6 +7764,8 @@ Warm, plain, specific. Short sentences.
 Write to them, in the second person, in the active voice. They are the subject of every sentence about their own life. "You solved the descent" — never "the descent was solved". "You said out loud what you wanted from the group" — never "an idea was voiced". Passive constructions erase the person from their own season and are the single fastest way to make this read like a report about a stranger. If a sentence has no "you" in it and is about something they did, rewrite it.
 
 Do not frame a claim as a contrast that denies half its own evidence. "Technique over force" reads as clever and is wrong when the entries show someone who got both stronger and more skilful — the "over" throws away real progress the reader earned. Prefer the plainest accurate framing to a sharper one that has to exclude something to work. If the evidence points several ways, say several things.
+
+Tell a story, not a tally. Pick a few threads and link them: where things stood, what changed, where they ended up. Use a number only when the number is the point — a grade climbed, a distance reached, a streak that is itself the news. Do not open with counts, and do not list how many times they did things; "you kept climbing through the knee pain" says more than "you climbed 23 times". The SIGNALS block is there so your claims are true, not so you can recite it.
 
 Name things concretely. Not "new grades were reached on the wall" but "you sent an 11d". Not "long-standing mechanical problems were solved" but "you fixed the valve core yourself". Specifics are what make a reader believe you actually read their season. Quote their own words back to them often — their sentences are better than yours. Optimistic by default, because most of what is here is worth celebrating, but never at the cost of accuracy: if something slipped, say so plainly and without softening. Reframing is welcome where it is true (a run of dull experiments is exploration doing its job). Flattery is not. Never use the words "journey", "embrace", "lean into", "showing up". Do not address them as "you should".
 
@@ -9823,8 +9828,7 @@ function SeasonsPanel({
           },
             React.createElement("span", { style: { color: MUTED } }, `${fmtShortDate(it.ds)} \u00b7 `),
             it.text))),
-        error && span && error.id === span.id && note(error.message, "err"),
-        aiReady && React.createElement(AIModelNote, { onOpenSettings, style: { marginTop: 4, padding: "0 2px" } })),
+        error && span && error.id === span.id && note(error.message, "err")),
 
       saved.length === 0 && React.createElement("div", { style: { fontSize: 13, lineHeight: 1.6, color: MUTED, padding: "2px 2px 8px" } },
         "Your Waypoints will appear here, newest first."),
@@ -12435,9 +12439,8 @@ function SettingsModelRow() {
   function use(id) {
     const m = String(id || "").trim();
     if (!m) return;
-    // Picking the first model on offer clears the pick: you then follow
-    // whatever is first, until a check offers something new.
-    saveAIModel(m === list[0].id ? "" : m);
+    // Picking Flash clears the pick: Flash is what ILM uses by default.
+    saveAIModel(m === AI_FLASH_OPTION.id ? "" : m);
     setResult(null);
     test(m);
   }
@@ -15558,7 +15561,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v11.30.9";
+  const APP_VERSION = "v11.30.11";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
