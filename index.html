@@ -9183,7 +9183,7 @@ function WaypointLookingForward({ entry, cats, canEdit, onNote, onAddIntention }
   );
 }
 
-function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, onOpenSettings, onAddIntention, onClose, onNote, onPillarPurpose, onPillarTarget, onPillarRename, onRegenerate, busy, error, aiReady, actionsBusy, actionsError, onSuggestActions, onApplyAction, onDismissAction, onEditAction, onRepillarAction, onAddOwnAction, actionsNote }) {
+function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, onOpenSettings, onAddIntention, onDelete, onClose, onNote, onPillarPurpose, onPillarTarget, onPillarRename, onRegenerate, busy, error, aiReady, actionsBusy, actionsError, onSuggestActions, onApplyAction, onDismissAction, onEditAction, onRepillarAction, onAddOwnAction, actionsNote }) {
   // Earlier versions are kept when a Waypoint is written again. Choosing one
   // shows it in place of the latest, read-only, notes included.
   const [viewing, setViewing] = useState(null);
@@ -9517,6 +9517,7 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
         error,
         noteCount,
         onRegenerate,
+        onDelete,
         onOpenSettings
       })
     )
@@ -9556,7 +9557,7 @@ function AIModelNote({ onOpenSettings, style, linkOnly = false }) {
 // versions. Writing again never replaces anything: the current version and
 // its notes are kept, and the new one is given those notes to work from.
 // ---------------------------------------------------------------------------
-function SeasonFooter({ entry, latest, earlier, viewing, onView, canEdit, busy, error, noteCount, onRegenerate, onOpenSettings }) {
+function SeasonFooter({ entry, latest, earlier, viewing, onView, canEdit, busy, error, noteCount, onRegenerate, onDelete, onOpenSettings }) {
   useAIModel();
   const [choosing, setChoosing] = useState(false);
   const [listing, setListing] = useState(false);
@@ -9616,11 +9617,10 @@ function SeasonFooter({ entry, latest, earlier, viewing, onView, canEdit, busy, 
             style: { ...quietBtn, fontSize: 11, fontWeight: 400, color: MUTED, textDecoration: "underline", textUnderlineOffset: 3, cursor: "pointer" }
           }, `Earlier versions (${versions.length})`))),
       canEdit && !choosing && React.createElement("button", {
-        className: "waypoint-write-again",
+        className: "waypoint-delete",
         onClick: () => setChoosing(true),
-        disabled: busy,
-        style: quietBtn
-      }, busy ? "Writing a new version\u2026" : "Write again")
+        style: { ...quietBtn, color: MUTED }
+      }, "Delete")
     ),
 
     listing && versions.length > 0 && React.createElement("div", {
@@ -9630,47 +9630,28 @@ function SeasonFooter({ entry, latest, earlier, viewing, onView, canEdit, busy, 
       row(latest, null, "latest"),
       versions.map((v, i) => i).reverse().map(i => row(versions[i], i, `v${i}`))),
 
+    // One Waypoint per span: to have another go, delete this one and drop a
+    // new pin. Deleting is deliberate, says what goes with it, and can't be
+    // undone.
     canEdit && choosing && React.createElement("div", {
-      style: {
-        background: WASH,
-        borderRadius: TILE_RADIUS,
-        padding: "10px 12px",
-        display: "flex",
-        flexDirection: "column",
-        gap: 8
-      }
+      style: { background: WASH, borderRadius: TILE_RADIUS, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 8 }
     },
-      React.createElement("div", {
-        className: "season-reread-warning",
-        style: { fontSize: 12, lineHeight: 1.55, color: INK_2 }
-      }, noteCount > 0
-        ? `${aiModelLabel(currentAIModel())} will write a new version. This one and your ${noteCount === 1 ? "note" : `${noteCount} notes`} are kept, and the new version will take ${noteCount === 1 ? "it" : "them"} into account.`
-        : `${aiModelLabel(currentAIModel())} will write a new version. This one is kept.`),
-      React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
+      React.createElement("div", { className: "waypoint-delete-warning", style: { fontSize: 12, lineHeight: 1.55, color: INK_2 } },
+        (() => {
+          const n = [latest, ...versions].reduce((a, v) => a + notesOf(v), 0);
+          return `Delete this Waypoint${versions.length ? ` and its ${versions.length} earlier ${versions.length === 1 ? "version" : "versions"}` : ""}?` +
+            (n ? ` Your ${n === 1 ? "reflection" : `${n} reflections`} on it will be deleted too.` : "") + " This can't be undone.";
+        })()),
+      React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center" } },
         React.createElement("button", {
-          className: "season-reread",
-          onClick: () => onRegenerate({ model: currentAIModel() }),
-          disabled: busy,
+          className: "waypoint-delete-confirm",
+          onClick: () => { setChoosing(false); onDelete(); },
           style: {
-            border: `${PLAN_BORDER_W}px solid ${ACCENT}`,
-            borderRadius: TILE_RADIUS,
-            background: "transparent",
-            padding: "5px 12px",
-            fontSize: 12,
-            fontWeight: 600,
-            fontFamily: "inherit",
-            color: busy ? FAINT : ACCENT,
-            cursor: busy ? "default" : "pointer"
+            border: `${PLAN_BORDER_W}px solid ${ACCENT}`, borderRadius: TILE_RADIUS, background: "transparent",
+            padding: "5px 12px", fontSize: 12, fontWeight: 600, fontFamily: "inherit", color: ACCENT, cursor: "pointer"
           }
-        }, busy ? "Writing\u2026" : "Write a new version"),
-        React.createElement("button", {
-          onClick: () => setChoosing(false),
-          disabled: busy,
-          style: { ...quietBtn, color: MUTED }
-        }, "Cancel")
-      ),
-      React.createElement(AIModelNote, { onOpenSettings, linkOnly: true })
-    )
+        }, "Delete"),
+        React.createElement("button", { onClick: () => setChoosing(false), style: { ...quietBtn, color: MUTED } }, "Cancel")))
   );
 }
 
@@ -9710,23 +9691,32 @@ async function titleWaypoint(w) {
   return String(raw || "").split("\n")[0].replace(/["“”*]/g, "").replace(/[.:]+$/, "").trim().split(/\s+/).slice(0, 7).join(" ");
 }
 
-// The mark on the trail for each length of span.
-function TrailMark({ cls }) {
-  if (cls === "week") return React.createElement("span", {
-    "aria-hidden": "true",
-    style: { position: "absolute", left: -18, top: 8, width: 12, height: 2, borderRadius: 1, background: INK_3 }
-  });
-  if (cls === "month") return React.createElement("span", {
-    "aria-hidden": "true",
-    style: { position: "absolute", left: -16, top: 5, width: 8, height: 8, borderRadius: "50%", background: INK }
-  });
+// The mark on the trail: the Waypoints pin for every Waypoint, in the accent
+// colour, deeper for a longer span; the words beside it say how long. A sneak
+// peek is the pin's outline.
+function TrailMark({ cls, peek }) {
+  const tone = { week: 0.4, month: 0.65, quarter: 0.9, year: 1 }[cls] || 0.9;
   return React.createElement("svg", {
     "aria-hidden": "true", width: "16", height: "16", viewBox: "0 0 24 24",
-    style: { position: "absolute", left: -20, top: 0, color: INK }
+    style: { position: "absolute", left: -21, top: 1, opacity: peek ? 1 : tone }
   }, React.createElement("path", {
-    fillRule: "evenodd", fill: "currentColor",
+    fillRule: "evenodd",
+    fill: peek ? PAPER : ACCENT,
+    stroke: peek ? ACCENT_LINE : "none",
+    strokeWidth: peek ? 2 : 0,
     d: "M12 21.5 C12 21.5 4.6 14.4 4.6 9.2 A7.4 7.4 0 0 1 19.4 9.2 C19.4 14.4 12 21.5 12 21.5Z M12 6.4 A2.8 2.8 0 1 0 12 12 A2.8 2.8 0 1 0 12 6.4Z"
   }));
+}
+
+// How long a span is, in a word or two, for the trail.
+function spanLengthLabel(w) {
+  if (seasonFromId(w.id)) return "3 months";
+  const d = spanDays(w);
+  if (d === 7) return "Week";
+  if (d >= 28 && d <= 31) return "Month";
+  if (d >= 89 && d <= 92) return "3 months";
+  if (d >= 364 && d <= 366) return "Year";
+  return `${d} days`;
 }
 
 function SeasonsPanel({
@@ -9744,7 +9734,10 @@ function SeasonsPanel({
   onOpenSettings,
   onClose
 }) {
-  const [choice, setChoice] = useState("week");
+  // A span that already has a Waypoint is greyed out in the menu: one per
+  // span. The menu starts on the first span that's still open.
+  const taken = o => Boolean(store.get(o.span.id));
+  const [choice, setChoice] = useState(() => (options.find(o => !taken(o)) || { key: "custom" }).key);
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
   const all = store.all();
@@ -9767,13 +9760,13 @@ function SeasonsPanel({
     fontFamily: "inherit", fontSize: 13, padding: "6px 8px", border: `${PLAN_BORDER_W}px solid ${NEUTRAL_OUTLINE}`,
     borderRadius: TILE_RADIUS, background: TILE_PLAN_FILL, color: INK, boxSizing: "border-box"
   };
-  const canWrite = Boolean(span && st && st.enough && aiReady && canEdit && !busyId);
-  const suggestions = span && st && st.enough && st.reflectionLevel !== "plenty" ? reflectionSuggestions(st.data, cats, 5) : [];
   const existing = span ? store.get(span.id) : null;
+  const canWrite = Boolean(span && st && st.enough && aiReady && canEdit && !busyId && !existing);
+  const suggestions = span && st && st.enough && st.reflectionLevel !== "plenty" ? reflectionSuggestions(st.data, cats, 5) : [];
   const note = (txt, key) => React.createElement("div", { key, style: quiet }, txt);
 
   return React.createElement(React.Fragment, null,
-    React.createElement(PanelHeader, { title: "Waypoints", onClose: onClose }),
+    React.createElement(PanelHeader, { title: "Waypoints", subtitle: "Look back, reflect, and consider the next leg", onClose: onClose }),
     React.createElement("div", {
       style: { flex: 1, overflowY: "auto", padding: "14px 16px 18px" }
     },
@@ -9790,7 +9783,7 @@ function SeasonsPanel({
             onChange: e => setChoice(e.target.value),
             style: { ...field, flex: 1, minWidth: 0, cursor: "pointer" }
           },
-            options.map(o => React.createElement("option", { key: o.key, value: o.key }, o.name)),
+            options.map(o => React.createElement("option", { key: o.key, value: o.key, disabled: taken(o) }, o.name)),
             React.createElement("option", { value: "custom" }, "Custom dates\u2026")),
           React.createElement("button", {
             className: "waypoint-write",
@@ -9815,9 +9808,6 @@ function SeasonsPanel({
           : spanClass(span) === "week"
             ? "Not enough planned to write from: a Waypoint needs activities on at least 3 days."
             : `Not enough planned to write from: a Waypoint needs activities in at least half its weeks (${Math.ceil(st.totalWeeks / 2)} of ${st.totalWeeks}).`, "thin"),
-        existing && note(React.createElement(React.Fragment, null, "You have one for these dates. ",
-          React.createElement("button", { onClick: () => onOpen(span.id), style: linkBtn }, "Open it"),
-          " \u00b7 another adds a new version."), "have"),
         suggestions.length > 0 && React.createElement("div", { key: "reflect", style: { display: "flex", flexDirection: "column", gap: 4, marginTop: 4 } },
           note(st.reflectionLevel === "none"
             ? "No reflections in this span yet. Reflecting on a few first makes it richer:"
@@ -9842,7 +9832,7 @@ function SeasonsPanel({
         // The trail itself, dotted like the icon's.
         React.createElement("div", {
           "aria-hidden": "true",
-          style: { position: "absolute", left: 13, top: 6, bottom: 6, borderLeft: `2px dotted ${NEUTRAL_OUTLINE}` }
+          style: { position: "absolute", left: 13, top: 6, bottom: 6, borderLeft: `2px dotted ${ACCENT_LINE}` }
         }),
         saved.map(w => {
           const peek = seasonEntryPartial(w);
@@ -9855,8 +9845,8 @@ function SeasonsPanel({
               padding: "0 0 16px", fontFamily: "inherit", cursor: "pointer"
             }
           },
-            React.createElement(TrailMark, { cls: seasonFromId(w.id) ? "quarter" : spanClass(w) }),
-            React.createElement("div", { style: { fontSize: 11, color: MUTED } }, fmtSpanDates(w)),
+            React.createElement(TrailMark, { cls: seasonFromId(w.id) ? "quarter" : spanClass(w), peek }),
+            React.createElement("div", { style: { fontSize: 11, color: MUTED } }, `${fmtSpanDates(w)} \u00b7 ${spanLengthLabel(w)}`),
             React.createElement("div", { style: { fontSize: 14, fontWeight: 600, lineHeight: 1.35, color: peek ? INK_3 : INK } }, waypointTitle(w)));
         }))
     )
@@ -15568,7 +15558,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v11.30.7";
+  const APP_VERSION = "v11.30.9";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
@@ -15834,6 +15824,7 @@ return /*#__PURE__*/React.createElement("div", {
     error: seasonError && seasonError.id === openSeasonId ? seasonError.message : null,
     onClose: () => setOpenSeasonId(null),
     onOpenSettings: () => { setOpenSeasonId(null); openSettingsSidebar(); },
+    onDelete: () => { if (!isOwnView) return; seasonsStore.remove(openSeasonId); setOpenSeasonId(null); },
     onAddIntention: (i, it, cat) => {
       if (!isOwnView || !cat) return;
       ideasStore.add(cat.id, it.text);
