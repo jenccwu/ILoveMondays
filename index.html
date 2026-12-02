@@ -5119,7 +5119,8 @@ function TimeField({ value, onChange, inputStyle }) {
       }
     };
   }
-  const HOURS = [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+  // 12 comes after 11, where people look for it, not at the top.
+  const HOURS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
   const QUARTERS = [0, 15, 30, 45];
   function segStyle(active) {
     return {
@@ -15423,7 +15424,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v12.1.15";
+  const APP_VERSION = "v12.1.16";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
