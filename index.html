@@ -7637,7 +7637,7 @@ function waypointPresets(todayStr) {
   const lastMonday = dsAdd(thisMonday, -7);
   const end = dsAdd(todayStr, -1);
   return [
-    { key: "week", name: "Last week", span: makeSpan(lastMonday, dsAdd(lastMonday, 6), "week") },
+    { key: "week", name: "Last full week", span: makeSpan(lastMonday, dsAdd(lastMonday, 6), "week") },
     { key: "month", name: "Past month", span: makeSpan(dsAdd(end, -29), end, "month") },
     { key: "quarter", name: "Past quarter", span: makeSpan(dsAdd(end, -90), end, "quarter") },
     { key: "year", name: "Past year", span: makeSpan(dsAdd(end, -364), end, "year") }
@@ -7932,17 +7932,21 @@ A snag only when there is a clear one in the evidence: plans that slipped togeth
 
 For each stand-out, attach a quote only if a reflection in REFLECTIONS supports it: their words, copied exactly, trimmed to one or two sentences, with that reflection's date. Never invent or paraphrase a quote. No reflection to quote: set "quote" to null.
 
-A pillar with no weekly target can appear in a stand-out when something about it is notable. Do not mention targets.
+Tag each stand-out with the pillar or pillars it belongs to, by exact name from PILLARS, or an empty list if none fits. A pillar with no weekly target can appear in a stand-out when something about it is notable. Do not mention targets.
 
 QUESTIONS
 "how": only if the input includes WHAT THEY SAID THEY WANTED FROM THIS SPAN. Ask how that went, quoting a short phrase of their own words in curly quotes, e.g. How did “two walks with a friend” go? Otherwise "".
-"noticing": one question about the most notable thing in the stand-outs or the week — something they could answer in a sentence or two, off the top of their head. Anchor it to something named. It may ask whether something gives them energy, what made it work, or whether they want more of it. Never imply a shortfall, never ask what they are avoiding or where they are settling, and never ask about a target. Example: You made something 4 days this week. Does making things give you energy?
+"noticing": ONE question, the most useful one this week can raise. Pick it in this order, taking the first that the evidence supports:
+1. A CONTRAST in their own words: two similar things that felt different — one connection that filled them up and one that felt flat, one session that flowed and one that dragged. Name both and ask what made the difference. Example: Coffee with Ana filled you up; Tuesday's call felt flat. What made the difference?
+2. Something that did not go well: a reflection where they sound drained, frustrated, disappointed or flat, or a pillar in GOT SQUEEZED with a reason the evidence shows (plans that slipped together, a crowded day). Name it plainly and ask about the choice in front of them, not the shortfall behind them. Example: Connect got squeezed — both plans fell on Thursday. What would protect them next week?
+3. Only if neither exists: something notable and good, asking whether it gives them energy or what made it work.
+Something they could answer in a sentence or two, off the top of their head, anchored to something named. Never ask what they are avoiding, where they are settling or why they failed, and never ask about a target number.
 
 OUTPUT
 Return JSON only. No markdown fence, no preamble.
 {
   "title": "three to five words naming the week, like a chapter title: plain, specific, sentence case (capitalize only the first word and proper names), no colon, no quotation marks, never the dates",
-  "standouts": [ { "kind": "bright" | "snag", "text": "one sentence", "quote": { "date": "YYYY-MM-DD", "text": "their exact words" } | null } ],
+  "standouts": [ { "kind": "bright" | "snag", "text": "one sentence", "pillars": ["<exact pillar name>"], "quote": { "date": "YYYY-MM-DD", "text": "their exact words" } | null } ],
   "how": "question or empty string",
   "noticing": "one question"
 }`;
@@ -7962,7 +7966,7 @@ function weeklyPillars(data, cats, goals) {
   }).filter(Boolean);
 }
 
-function parseWeeklyJSON(raw, sources) {
+function parseWeeklyJSON(raw, sources, knownPillars = []) {
   let s = String(raw || "").trim();
   s = s.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
   const first = s.indexOf("{"), last = s.lastIndexOf("}");
@@ -7982,7 +7986,9 @@ function parseWeeklyJSON(raw, sources) {
         // Their own words only: a quote that isn't in what they wrote is dropped.
         if (text.length > 6 && hay.indexOf(normActivity(text)) !== -1) quote = { text, date };
       }
-      return { kind: x.kind, text: clean(x.text), quote };
+      const pillars = (Array.isArray(x.pillars) ? x.pillars : [])
+        .map(clean).filter(n => n && knownPillars.indexOf(n) !== -1).slice(0, 3);
+      return { kind: x.kind, text: clean(x.text), pillars, quote };
     })
     .filter(x => x.kind === "bright" ? ++bright <= 2 : ++snag <= 1)
     .sort((a, b) => (a.kind === "snag") - (b.kind === "snag"));
@@ -8458,10 +8464,16 @@ async function generateSeasonReading(season, { cats, goals, userName, store, mod
     }))
   });
   const weekly = cls === "week";
+  const weekPillars = weekly ? weeklyPillars(data, cats, goals) : null;
+  // The week's pillars as the reader will see them, so the questions can
+  // name what got squeezed rather than guess at it.
+  const weekGroups = weekPillars && weekPillars.length
+    ? `\n\nTHIS WEEK'S PILLARS (days done of the weekly target):\nIN FULL SWING: ${weekPillars.filter(x => x.done >= x.target).map(x => `${x.label} ${x.done}/${x.target}`).join(", ") || "none"}\nGOT SQUEEZED: ${weekPillars.filter(x => x.done < x.target).map(x => `${x.label} ${x.done}/${x.target}`).join(", ") || "none"}`
+    : "";
   const raw = await firebaseGeminiProvider.complete({
     model,
     system: weekly ? WEEKLY_SYSTEM : waypointSystem(cls),
-    prompt,
+    prompt: prompt + weekGroups,
     // The Waypoint itself is a few thousand tokens at most. The rest of this
     // ceiling is headroom for models that think before they answer and charge
     // their thinking to the same budget. Replies are streamed, which lets
@@ -8474,13 +8486,13 @@ async function generateSeasonReading(season, { cats, goals, userName, store, mod
   const sources = data.reflections.filter(r => !r.fromWaypoint).map(r => r.text)
     .concat(prevNotes, carried).join("\n");
   const reading = weekly
-    ? parseWeeklyJSON(raw, sources)
+    ? parseWeeklyJSON(raw, sources, (cats || []).map(c => c.label))
     : parseSeasonJSON(raw, (cats || []).map(c => c.label), { min: size.min, maxHunches: size.hunches, sources });
   return {
     ledger: weekly ? [] : seasonLedger(signals, cats, goals),
     // A week's pillars are counted here, at the time of writing, like the
     // ledger: days done against each weekly target.
-    ...(weekly ? { weekPillars: weeklyPillars(data, cats, goals) } : {}),
+    ...(weekly ? { weekPillars } : {}),
     id: season.id,
     label: season.label,
     kind: season.kind || (seasonFromId(season.id) ? "season" : "custom"),
@@ -9328,6 +9340,9 @@ function WaypointNudge({ when, busy, onWrite, onHide, compact }) {
 // ---------------------------------------------------------------------------
 // WeeklyWaypointBody: 01 Pillars, 02 Stand-outs, 03 Your turn.
 // ---------------------------------------------------------------------------
+function weekdayName(ds) {
+  return dsToDate(ds).toLocaleDateString("en-US", { weekday: "long" });
+}
 const WEEKLY_FORWARD_Q = "What would make next week one to look forward to?";
 function WeeklyWaypointBody({ entry, cats, canRespond, onNote, onOpenQuote }) {
   const h = React.createElement;
@@ -9347,7 +9362,7 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote, onOpenQuote }) {
   const num = () => String(++n).padStart(2, "0");
   const tile = p => h("div", {
     key: p.id, className: "weekly-pillar",
-    style: { display: "flex", alignItems: "center", gap: 10, background: p.cat ? (p.cat.bg || WASH) : WASH, borderRadius: TILE_RADIUS, padding: "7px 10px" }
+    style: { display: "flex", alignItems: "center", gap: 10, background: SURFACE, border: `1px solid ${HAIRLINE}`, borderRadius: TILE_RADIUS, padding: "7px 10px" }
   },
     h(PillarRing, {
       goal: p.target, done: p.done, planned: 0, size: 32,
@@ -9370,16 +9385,26 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote, onOpenQuote }) {
     standouts.length > 0 && h("div", { style: { marginBottom: 28 } },
       h(SeasonSectionHead, { num: num(), title: "Stand-outs" }),
       standouts.map((s, i) => h("div", { key: i, className: `weekly-standout weekly-${s.kind}`, style: { marginBottom: 18 } },
-        h("div", { style: { ...label, marginBottom: 5 } }, s.kind === "snag" ? "Snag" : "Bright spot"),
+        h("div", { style: { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 7, marginBottom: 5 } },
+          h("span", { style: label }, s.kind === "snag" ? "Snag" : "Bright spot"),
+          (s.pillars || []).map(pl => {
+            const cat = (cats || []).find(c => c.label === pl);
+            return h("span", {
+              key: pl, className: "weekly-standout-pillar",
+              style: { fontSize: 10, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", padding: "2px 7px", borderRadius: 3, whiteSpace: "nowrap", color: cat ? ON_DARK : INK_3, background: cat ? catDeep(cat) : WASH }
+            }, pl);
+          })),
         h("div", { style: lead }, s.text),
-        s.quote && h("div", { style: { marginTop: 6, maxWidth: "38em" } },
-          h("div", { style: { fontSize: 13, lineHeight: 1.65, color: INK_2, fontStyle: "italic" } }, `“${s.quote.text}”`),
+        // Led by the day of the week: in a look back at one week, "Saturday"
+        // says more than a date. The day is the link to that reflection.
+        s.quote && h("div", { style: { marginTop: 6, maxWidth: "38em", fontSize: 13, lineHeight: 1.65 } },
           s.quote.date && (onOpenQuote
             ? h("button", {
                 type: "button", className: "weekly-quote-date", onClick: () => onOpenQuote(s.quote.date),
-                style: { border: "none", background: "none", padding: "2px 0", fontFamily: "inherit", fontSize: 11, fontWeight: 600, color: ACCENT, cursor: "pointer" }
-              }, `${fmtShortDate(s.quote.date)} →`)
-            : h("div", { style: { fontSize: 11, color: INK_3, marginTop: 2 } }, fmtShortDate(s.quote.date))))))),
+                style: { border: "none", background: "none", padding: 0, marginRight: 6, fontFamily: "inherit", fontSize: 13, fontWeight: 600, color: ACCENT, cursor: "pointer" }
+              }, weekdayName(s.quote.date))
+            : h("span", { style: { fontWeight: 600, color: INK_2, marginRight: 6 } }, weekdayName(s.quote.date))),
+          h("span", { style: { color: INK_2, fontStyle: "italic" } }, `“${s.quote.text}”`))))),
     h("div", { style: { marginBottom: 8 } },
       h(SeasonSectionHead, { num: num(), title: "Your turn" }),
       question("how", w.how || "How did the week go?"),
@@ -13747,7 +13772,7 @@ function useSeasonFlow({
   const seasonCue = React.useMemo(() => {
     if (!isOwnView || lastWeekWritten) return null;
     try {
-      return waypointReadiness(lastWeekSpan, todayStr, cats).ready ? { ...lastWeekSpan, label: "Last week" } : null;
+      return waypointReadiness(lastWeekSpan, todayStr, cats).ready ? { ...lastWeekSpan, label: "Last full week" } : null;
     } catch {
       return null;
     }
@@ -15662,7 +15687,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v12.2.1";
+  const APP_VERSION = "v12.2.2";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
