@@ -9820,7 +9820,7 @@ function SeasonsPanel({
   const note = (txt, key) => React.createElement("div", { key, style: quiet }, txt);
 
   return React.createElement(React.Fragment, null,
-    React.createElement(PanelHeader, { title: "Waypoints", subtitle: "Look back and consider the next leg", onClose: onClose }),
+    React.createElement(PanelHeader, { title: "Waypoints", onClose: onClose }),
     React.createElement("div", {
       style: { flex: 1, overflowY: "auto", padding: "14px 16px 18px" }
     },
@@ -12113,7 +12113,6 @@ function PillarsPanel({
   // Just the name. The eyebrow and the "N active" count were dropped in
   // v12.1.7: the list right below already shows how many there are.
   title: "Pillars",
-  subtitle: "Name each one, and say why if you like",
   onClose: () => { setCatTyping(false); setCatCustomInput(""); setSuggestionNames({}); setPillarEditId(null); closeSidebar(); }
   }),
   /*#__PURE__*/React.createElement("div", {
@@ -15626,7 +15625,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v12.1.9";
+  const APP_VERSION = "v12.1.10";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
