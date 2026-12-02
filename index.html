@@ -347,6 +347,15 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
         max-height: 92dvh; overflow-y: auto; padding-bottom: max(22px, env(safe-area-inset-bottom)) !important; }
     }
     body { margin: 0; padding: 0; background: #FAF4E8; }
+    /* The activity window's date taps: an invisible native date field laid
+       over the date in words. Its calendar button is stretched across the
+       whole field, so a click or tap anywhere on it is a click on that button
+       and the browser opens its own picker, with no script involved. */
+    .ilm-date-hit { color: transparent; background: transparent; cursor: pointer; }
+    .ilm-date-hit::-webkit-datetime-edit { display: none; }
+    .ilm-date-hit::-webkit-calendar-picker-indicator {
+      position: absolute; inset: 0; width: auto; height: auto; margin: 0; padding: 0;
+      opacity: 0; cursor: pointer; z-index: 1; }
     input[type=number]::-webkit-outer-spin-button,
     input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
     input[type=number] { -moz-appearance: textfield; }
@@ -3366,16 +3375,10 @@ function Cell({
         e.stopPropagation();
         onDeleteRow(row.id);
       },
-      style: {
-        background: "none",
-        border: "none",
-        cursor: "pointer",
-        fontSize: 12,
-        lineHeight: 1,
-        color: FAINT,
-        padding: 0
-      }
-    }, "×")), isPastOrToday && nudgeEntryId === row.id && onNudgeClick && /*#__PURE__*/React.createElement("div", {
+      title: "Delete",
+      "aria-label": "Delete",
+      style: { ...ICON_BTN, color: FAINT }
+    }, /*#__PURE__*/React.createElement(TrashIcon, { size: 11 }))), isPastOrToday && nudgeEntryId === row.id && onNudgeClick && /*#__PURE__*/React.createElement("div", {
       onClick: e => {
         e.stopPropagation();
         onNudgeClick();
@@ -6151,16 +6154,9 @@ function CalendarView({
           onDeleteItem(ds, it.cat.id, it.id);
         },
         title: "Delete",
-        style: {
-          background: "none",
-          border: "none",
-          cursor: "pointer",
-          fontSize: 13,
-          lineHeight: 1,
-          color: FAINT,
-          padding: 0
-        }
-      }, "\u00d7"));
+        "aria-label": "Delete",
+        style: { ...ICON_BTN, color: FAINT }
+      }, /*#__PURE__*/React.createElement(TrashIcon, { size: 11 })));
   }
   function itemsForDay(ds) {
     return getItemsForDay(ds).map(it => ({
@@ -11094,6 +11090,9 @@ function useEventDialog({ entries, rules }) {
   const [editRepeat, setEditRepeat] = useState(REPEAT_NONE);
   const [editRepeatDays, setEditRepeatDays] = useState([]);
   const [editRepeatEnd, setEditRepeatEnd] = useState("");
+  // Done, for a new activity only: logging something already finished ticks
+  // it as it is created. An existing activity applies Done at once instead.
+  const [editDone, setEditDone] = useState(false);
   // `forceUnscheduled`, when true, starts the "Day and time" toggle off
   // regardless of whether the entry actually has a schedule. Used when
   // opening the dialog from the planner grid, where items are organized
@@ -11152,6 +11151,7 @@ function useEventDialog({ entries, rules }) {
     setEditRepeat(REPEAT_NONE);
     setEditRepeatDays([dowOfDs(ds)]);
     setEditRepeatEnd("");
+    setEditDone(false);
     setEditingItem({ ds, isNew: true, seriesId: null });
   }
   function togglePillarForEdit(catId) {
@@ -11203,23 +11203,66 @@ function useEventDialog({ entries, rules }) {
     editRepeat, setEditRepeat,
     editRepeatDays, setEditRepeatDays,
     editRepeatEnd, setEditRepeatEnd,
+    editDone, setEditDone,
     openEditById, openCreate, togglePillarForEdit, toggleRepeatDay
   };
 }
 
 // ---------------------------------------------------------------------------
-// EventDialog
+// EventDialog — the activity window (v12.1.11)
 //
-// The new/edit event sheet: name, pillar chips, the day-and-time toggle, and
-// the repeat controls. Roughly 350 lines that were previously spliced into the
-// middle of Planner's render.
+// One window for a new or existing activity, on every device; on a phone the
+// CSS turns it into a sheet that rises from the bottom.
 //
-// It owns no state of its own. `dlg` is whatever useEventDialog returned, and
-// `onSave` is Planner's save path, which stays in Planner because saving
-// reaches into entries, rules and series — none of which are this dialog's
-// business.
+// Top to bottom: a small action bar (Done, Reflect, and Delete once the
+// activity exists) shaped like the calendar's hover bar; the name, which is
+// the window's title; the pillar chips; then three rows, When, Repeat and
+// Link, that each read back in plain words and open in place when tapped.
+// There is no title, no switch and no summary sentence.
+//
+// It owns one piece of state, which row is open. `dlg` is useEventDialog's
+// draft; `onSave` is Planner's save path. `onSave({ reflect: true })` saves a
+// new activity and opens a reflection on it in one go.
 // ---------------------------------------------------------------------------
+function fmtDialogDay(ds) {
+  if (!ds) return "";
+  if (ds === ymd(new Date())) return "Today";
+  const d = dsToDate(ds);
+  return `${DOW_SHORT[d.getDay()]}, ${MONTHS_S[d.getMonth()]} ${d.getDate()}`;
+}
+function fmtDialogTimes(start, end) {
+  const part = m => {
+    const t = ((m % 1440) + 1440) % 1440;
+    const hh = Math.floor(t / 60);
+    return { t: `${hh % 12 || 12}:${String(t % 60).padStart(2, "0")}`, p: hh < 12 ? "am" : "pm" };
+  };
+  const a = part(timeToMin(start)), b = part(timeToMin(end));
+  return a.p === b.p ? `${a.t} – ${b.t} ${b.p}` : `${a.t} ${a.p} – ${b.t} ${b.p}`;
+}
+const DIALOG_ICONS = {
+  clock: "M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17zM12 7.5V12l3 2",
+  cal: "M5.5 5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3.5 10h17M8 3v4M16 3v4",
+  repeat: "M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4",
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+  trash: "M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13",
+  down: "M9 5l7 7-7 7",
+  up: "M5 15l7-7 7 7"
+};
+function DialogIcon({ d, size = 16, color = INK_3, weight = 1.8 }) {
+  return /*#__PURE__*/React.createElement("svg", {
+    "aria-hidden": "true", width: size, height: size, viewBox: "0 0 24 24", fill: "none",
+    stroke: color, strokeWidth: String(weight), strokeLinecap: "round", strokeLinejoin: "round",
+    style: { flexShrink: 0 }
+  }, /*#__PURE__*/React.createElement("path", { d }));
+}
+// Delete, everywhere it appears as an icon: the calendar's hover bar, the
+// By pillar grid's hover bar and the activity window. A bin rather than an
+// ×, because in a window an × reads as "close".
+function TrashIcon({ size = 11, color = "currentColor", weight = 2 }) {
+  return /*#__PURE__*/React.createElement(DialogIcon, { d: DIALOG_ICONS.trash, size, color, weight });
+}
 function EventDialog({ dlg, cats, onSave, actions }) {
+  const h = React.createElement;
   const {
     editingItem, setEditingItem,
     editName, setEditName,
@@ -11232,549 +11275,293 @@ function EventDialog({ dlg, cats, onSave, actions }) {
     editRepeat, setEditRepeat,
     editRepeatDays, setEditRepeatDays,
     editRepeatEnd, setEditRepeatEnd,
+    editDone, setEditDone,
     togglePillarForEdit, toggleRepeatDay
   } = dlg;
-  const saveEdit = onSave;
-  // The time fields keep the native time control, with `step` set so its
-  // arrows, scroll wheel and picker list all move in 15-minute jumps.
-  // Browsers still accept an arbitrary typed minute, so the value is snapped
-  // on blur rather than on change -- snapping mid-keystroke would eat the
-  // first digit of a minute like ":45" before the second one arrives.
+  const [openRow, setOpenRow] = useState(null);
+  const isNew = !!editingItem?.isNew;
+  const ds = editDate || editingItem?.ds;
+  const todayDs = ymd(new Date());
+  const touch = NO_HOVER;
+  const close = () => setEditingItem(null);
+  const toggleRow = key => setOpenRow(r => r === key ? null : key);
+
+  // The time fields keep the 15-minute picker; a change to the start moves
+  // the end with it so the length of the activity is kept.
   function snapToQuarter(str) {
     if (!str) return str;
     const min = timeToMin(str);
     if (Number.isNaN(min)) return str;
     return minToTime(Math.round(min / 15) * 15);
   }
-  const timeInputStyle = {
-    border: `1px solid ${HAIRLINE}`,
-    borderRadius: 8,
-    padding: "7px 8px",
-    fontSize: 13,
-    fontFamily: "inherit",
-    outline: "none",
-    color: INK,
-    width: "100%",
-    boxSizing: "border-box"
+  function changeStart(raw) {
+    if (!raw) { setEditStart(raw); return; }
+    const nextStart = snapToQuarter(raw);
+    const prevStart = timeToMin(editStart);
+    let prevEnd = timeToMin(editEnd);
+    if (prevEnd <= prevStart) prevEnd += 1440;
+    const dur = Math.max(CAL_MIN_DURATION, prevEnd - prevStart);
+    setEditStart(nextStart);
+    setEditEnd(minToTime(timeToMin(nextStart) + dur));
+  }
+  function addTime() {
+    setEditUnscheduled(false);
+    setOpenRow("when");
+  }
+
+  // ---- Action bar ---------------------------------------------------------
+  // Same three things as the calendar's hover bar, at one size: a 13px done
+  // ring, a 15px bubble and a 15px bin read as the same weight. The ring fills
+  // with the first pillar's tile colour, as on the calendar.
+  const canDone = isNew ? ds <= todayDs : !!actions?.onToggleDone;
+  const isDone = isNew ? !!editDone : !!actions?.isDone;
+  const doneColor = isNew
+    ? ((cats.find(c => c.id === editPillarIds[0]) || UNTAGGED_CAT).color || INK_2)
+    : actions?.doneColor;
+  const barBtn = (label, onClick, child, extra = {}) => h("button", {
+    type: "button", "aria-label": label, title: label, onClick,
+    style: {
+      width: touch ? 32 : 24, height: touch ? 32 : 24, border: "none", background: "none",
+      borderRadius: 6, display: "flex", alignItems: "center", justifyContent: "center",
+      padding: 0, cursor: "pointer", color: INK_3, flexShrink: 0
+    },
+    ...extra
+  }, child);
+  const doneBtn = canDone && barBtn(isDone ? "Mark as not done" : "Mark as done",
+    isNew ? () => setEditDone(v => !v) : actions.onToggleDone,
+    h("span", {
+      style: {
+        width: 13, height: 13, borderRadius: "50%", boxSizing: "border-box",
+        display: "flex", alignItems: "center", justifyContent: "center",
+        background: isDone ? doneColor : "transparent",
+        border: `1.5px solid ${isDone ? doneColor : PLAN_RING}`
+      }
+    }, isDone && h("svg", { width: 8, height: 8, viewBox: "0 0 12 12", "aria-hidden": "true" },
+      h("path", { d: "M2 6.4L4.7 9L10 3.4", fill: "none", stroke: ON_DARK, strokeWidth: "2.2", strokeLinecap: "round", strokeLinejoin: "round" }))),
+    { "aria-pressed": isDone, ...(isNew ? {} : { "data-done-toggle": actions.doneKey }) });
+  const reflected = !isNew && !!actions?.reflected;
+  const reflectBtn = (isNew || actions?.onReflect) && barBtn(
+    reflected ? "Open reflection" : (isNew ? "Save and reflect" : "Reflect"),
+    isNew ? () => onSave({ reflect: true }) : actions.onReflect,
+    h(ReflectBubble, { size: 15, fill: reflected ? INK_3 : "none" }));
+  const deleteBtn = !isNew && actions?.onDelete && barBtn("Delete", actions.onDelete, h(TrashIcon, { size: 15, weight: 1.7 }));
+  const actionBar = (doneBtn || reflectBtn || deleteBtn) && h("div", {
+    style: {
+      alignSelf: "flex-end", display: "flex", alignItems: "center", gap: 2, padding: "1px 3px",
+      background: SURFACE, border: `1px solid ${HAIRLINE}`, borderRadius: 7,
+      boxShadow: "0 1px 3px rgba(0,0,0,0.06)", marginBottom: -12
+    }
+  }, doneBtn, reflectBtn, deleteBtn && h("span", { "aria-hidden": "true", style: { width: 1, height: 14, background: HAIRLINE, margin: "0 1px" } }), deleteBtn);
+
+  // ---- Rows ---------------------------------------------------------------
+  const rowH = touch ? 50 : 46;
+  const fs = touch ? 14 : 13;
+  const chevron = up => h(DialogIcon, { d: up ? DIALOG_ICONS.up : DIALOG_ICONS.down, size: 14, color: FAINT, weight: 2 });
+  const actionLink = (label, onClick, extra = {}) => h("button", {
+    type: "button", onClick: e => { e.stopPropagation(); onClick(); },
+    style: { border: "none", background: "none", padding: "4px 0", fontFamily: "inherit", fontSize: fs, fontWeight: 600, color: ACCENT, cursor: "pointer", flexShrink: 0, ...extra }
+  }, label);
+  // A closed row: icon, the setting in words (gray when nothing is set), an
+  // optional orange action on the right, and a chevron.
+  function closedRow(key, icon, text, set, right, onOpen) {
+    return h("div", {
+      key, onClick: () => { if (onOpen) onOpen(); toggleRow(key); },
+      style: { display: "flex", alignItems: "center", gap: 12, minHeight: rowH, borderBottom: `1px solid ${HAIRLINE}`, padding: "0 2px", cursor: "pointer" }
+    }, h("button", {
+      type: "button", "aria-expanded": false,
+      style: { flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 12, border: "none", background: "none", padding: 0, fontFamily: "inherit", fontSize: fs, color: set ? INK : INK_3, textAlign: "left", cursor: "pointer" }
+    }, h(DialogIcon, { d: icon }), h("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, text)), right, chevron(false));
+  }
+  // An open row: the same icon with the row's name, a chevron to fold it
+  // back, and its controls underneath.
+  function openRowEl(key, icon, label, body) {
+    return h("div", {
+      key, style: { borderBottom: `1px solid ${HAIRLINE}`, padding: "12px 0 14px", display: "flex", flexDirection: "column", gap: 10 }
+    }, h("button", {
+      type: "button", "aria-expanded": true, onClick: () => toggleRow(key),
+      style: { display: "flex", alignItems: "center", gap: 12, border: "none", background: "none", padding: "0 2px", fontFamily: "inherit", fontSize: fs, fontWeight: 600, color: INK, textAlign: "left", cursor: "pointer" }
+    }, h(DialogIcon, { d: icon }), h("span", { style: { flex: 1 } }, label), chevron(true)), body);
+  }
+  const fieldBox = {
+    fontFamily: "inherit", fontSize: fs, color: INK, background: SURFACE,
+    border: `1px solid ${HAIRLINE}`, borderRadius: TILE_RADIUS, padding: touch ? "10px 10px" : "7px 9px",
+    boxSizing: "border-box", outline: "none"
   };
-  // This window is the one complete place for an event, on every device:
-  // Reflect beside the title, Link among the fields, and Delete at the
-  // bottom left, well away from Save. On a computer the hover toolbar stays
-  // as a shortcut to the same things.
-  //
-  // The Day field for an untimed event is for touch screens only; on a
-  // computer, moving an untimed event between days is a drag.
-  const fieldLabelStyle = {
-    display: "flex",
-    flexDirection: "column",
-    gap: 4,
-    fontSize: 10,
-    color: INK_3,
-    fontWeight: 600,
-    textTransform: "uppercase",
-    letterSpacing: "0.1em"
-  };
-  const touchInputStyle = {
-    border: `1px solid ${HAIRLINE}`,
-    borderRadius: 8,
-    padding: "7px 8px",
-    fontSize: 13,
-    fontFamily: "inherit",
-    fontWeight: 400,
-    textTransform: "none",
-    letterSpacing: 0,
-    outline: "none",
-    color: INK
-  };
-  const touchDayField = NO_HOVER && editUnscheduled && /*#__PURE__*/React.createElement("label", {
-    style: fieldLabelStyle
-  }, "Day", /*#__PURE__*/React.createElement("input", {
-    type: "date",
-    value: editDate || "",
-    onChange: e => setEditDate(e.target.value),
-    style: touchInputStyle
+  // A date you tap to change: the date in words (or "+ End date") with the
+  // browser's own date field invisibly on top, the same size. A stylesheet
+  // rule (.ilm-date-hit) stretches that field's calendar button over the
+  // whole of it, so a click or tap anywhere opens the browser's picker. On
+  // phones a tap on a date field opens the picker anyway.
+  const dateTarget = (key, value, onChange, label, visual, visualStyle) => h("span", {
+    key, style: { position: "relative", display: "inline-flex", flexShrink: 0 }
+  }, h("span", {
+    "aria-hidden": "true",
+    style: { minHeight: touch ? 44 : 34, display: "inline-flex", alignItems: "center", boxSizing: "border-box", ...visualStyle }
+  }, visual), h("input", {
+    type: "date", className: "ilm-date-hit", value: value || "", "aria-label": label,
+    onChange: e => e.target.value && onChange(e.target.value),
+    style: {
+      position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0,
+      border: 0, padding: 0, margin: 0, fontSize: 16, boxSizing: "border-box", minWidth: 0
+    }
   }));
-  const linkField = /*#__PURE__*/React.createElement("label", {
-    style: fieldLabelStyle
-  }, "Link", /*#__PURE__*/React.createElement("input", {
-    type: "url",
-    inputMode: "url",
-    autoCapitalize: "off",
-    autoCorrect: "off",
-    value: editLinkUrl || "",
-    placeholder: "https://",
-    onChange: e => setEditLinkUrl(e.target.value.trim() || null),
-    style: touchInputStyle
-  }));
-  // Reflect is the bare bubble, as on the calendar's hover toolbar: it fills
-  // in once there is a reflection. The words live in the tooltip.
-  const reflectButton = actions?.onReflect && /*#__PURE__*/React.createElement("button", {
-    type: "button",
-    onClick: actions.onReflect,
-    title: actions.reflected ? "Open reflection" : "How did it go?",
-    "aria-label": actions.reflected ? "Open reflection" : "How did it go?",
-    style: {
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      width: 30,
-      height: 30,
-      background: "none",
-      border: "none",
-      borderRadius: 8,
-      cursor: "pointer",
-      color: REFLECT,
-      padding: 0,
-      flexShrink: 0
-    }
-  }, /*#__PURE__*/React.createElement(ReflectBubble, {
-    size: 18,
-    fill: actions.reflected ? REFLECT : "none"
-  }));
-  // Done is the same circle a calendar tile carries, and like the tile it
-  // sits to the right of the name: outside the field, so the name stays
-  // editable either way. Ticked, it fills with the event's pillar colour and
-  // shows a check. No words; the tooltip says it.
-  const isDone = !!actions?.isDone;
-  const doneButton = actions?.onToggleDone && /*#__PURE__*/React.createElement("button", {
-    type: "button",
-    "data-done-toggle": actions.doneKey,
-    "aria-pressed": isDone,
-    "aria-label": isDone ? "Mark as not done" : "Mark as done",
-    onClick: actions.onToggleDone,
-    title: isDone ? "Mark as not done" : "Mark as done",
-    style: {
-      position: "relative",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      width: 34,
-      height: 34,
-      background: "none",
-      border: "none",
-      cursor: "pointer",
-      padding: 0,
-      flexShrink: 0
-    }
-  }, /*#__PURE__*/React.createElement("span", {
-    style: {
-      width: 22,
-      height: 22,
-      borderRadius: "50%",
-      boxSizing: "border-box",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      background: isDone ? actions.doneColor : SURFACE,
-      border: `2px solid ${isDone ? actions.doneColor : PLAN_RING}`,
-      color: ON_DARK
-    }
-  }, isDone && /*#__PURE__*/React.createElement("svg", {
-    width: "12",
-    height: "12",
-    viewBox: "0 0 12 12"
-  }, /*#__PURE__*/React.createElement("path", {
-    d: "M2 6.4L4.7 9L10 3.4",
-    fill: "none",
-    stroke: "currentColor",
-    strokeWidth: "1.8",
-    strokeLinecap: "round",
-    strokeLinejoin: "round"
-  }))));
-  const deleteButton = actions?.onDelete && /*#__PURE__*/React.createElement("button", {
-    type: "button",
-    onClick: actions.onDelete,
-    style: {
-      background: "none",
-      border: "none",
-      cursor: "pointer",
-      fontSize: 12,
-      fontWeight: 600,
-      fontFamily: "inherit",
-      color: DANGER,
-      padding: "7px 0",
-      marginRight: "auto"
-    }
-  }, "Delete");
-  return /*#__PURE__*/React.createElement("div", {
-    onClick: () => setEditingItem(null),
+  const dateBox = { ...fieldBox, whiteSpace: "nowrap", padding: touch ? "0 14px" : "0 11px" };
+  const dateLink = { border: "none", background: "none", padding: "0 6px 0 0", fontFamily: "inherit", fontSize: fs, fontWeight: 600, color: ACCENT, whiteSpace: "nowrap" };
+
+  // When
+  let whenRow;
+  if (openRow === "when") {
+    whenRow = openRowEl("when", editUnscheduled ? DIALOG_ICONS.cal : DIALOG_ICONS.clock, "When",
+      h("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" } },
+        dateTarget("day", ds, setEditDate, "Day", fmtDialogDay(ds), dateBox),
+        editUnscheduled
+          ? actionLink("Add time", addTime, { marginLeft: 6 })
+          : [
+            h(TimeField, { key: "s", value: editStart, onChange: changeStart, inputStyle: { ...fieldBox, padding: touch ? "7px 6px" : "4px 5px" } }),
+            h("span", { key: "d", style: { color: INK_3, fontSize: fs } }, "–"),
+            h(TimeField, { key: "e", value: editEnd, onChange: raw => setEditEnd(raw ? snapToQuarter(raw) : raw), inputStyle: { ...fieldBox, padding: touch ? "7px 6px" : "4px 5px" } }),
+            h("button", {
+              key: "x", type: "button", "aria-label": "No set time", title: "No set time",
+              onClick: () => setEditUnscheduled(true),
+              style: { width: 28, height: 28, border: "none", background: "none", color: INK_3, fontSize: 17, padding: 0, cursor: "pointer", flexShrink: 0 }
+            }, "×")
+          ]));
+  } else {
+    whenRow = editUnscheduled
+      ? closedRow("when", DIALOG_ICONS.cal, fmtDialogDay(ds), true, actionLink("Add time", addTime))
+      : closedRow("when", DIALOG_ICONS.clock, `${fmtDialogDay(ds)} · ${fmtDialogTimes(editStart, editEnd)}`, true);
+  }
+
+  // Repeat
+  const repeats = editRepeat !== REPEAT_NONE;
+  const repeatText = repeats
+    ? describeRule({ freq: editRepeat, byDay: editRepeat === REPEAT_DAILY ? ALL_DAYS : editRepeatDays, endDs: editRepeatEnd || null })
+    : "Doesn't repeat";
+  let repeatRow;
+  if (openRow === "repeat") {
+    const showDays = editRepeat === REPEAT_WEEKLY || editRepeat === REPEAT_BIWEEKLY;
+    repeatRow = openRowEl("repeat", DIALOG_ICONS.repeat, "Repeat", [
+      h("div", { key: "a", style: { display: "flex", alignItems: "center", gap: 8 } },
+        h("span", { style: { position: "relative", flexShrink: 0, width: showDays ? 122 : "100%" } },
+          h("select", {
+            "aria-label": "Repeat", value: editRepeat,
+            onChange: e => {
+              const next = e.target.value;
+              // Leaving Daily for a weekly repeat starts from the activity's
+              // own day rather than all seven, which would just be Daily.
+              // Starting to repeat begins from the day the activity is on now.
+              if ((editRepeat === REPEAT_DAILY || editRepeat === REPEAT_NONE) && next !== REPEAT_DAILY) setEditRepeatDays([dowOfDs(ds)]);
+              setEditRepeat(next);
+            },
+            style: { ...fieldBox, width: "100%", appearance: "none", WebkitAppearance: "none", paddingRight: 26, cursor: "pointer" }
+          },
+            h("option", { value: REPEAT_NONE }, "Doesn't repeat"),
+            h("option", { value: REPEAT_DAILY }, "Daily"),
+            h("option", { value: REPEAT_WEEKLY }, "Weekly"),
+            h("option", { value: REPEAT_BIWEEKLY }, "Every 2 weeks")),
+          h("span", { style: { position: "absolute", right: 8, top: "50%", transform: "translateY(-50%) rotate(90deg)", pointerEvents: "none", display: "flex" } },
+            h(DialogIcon, { d: DIALOG_ICONS.down, size: 12, color: INK_3, weight: 2 }))),
+        showDays && h("div", { style: { flex: 1, display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: 3 } },
+          [1, 2, 3, 4, 5, 6, 0].map(dow => {
+            const on = editRepeatDays.includes(dow);
+            const locked = on && editRepeatDays.length === 1;
+            return h("button", {
+              key: dow, type: "button", onClick: () => toggleRepeatDay(dow), "aria-pressed": on,
+              "aria-label": DOW_SHORT[dow], title: locked ? `${DOW_SHORT[dow]} — a repeat needs at least one day` : DOW_SHORT[dow],
+              style: {
+                height: touch ? 34 : 30, padding: 0, borderRadius: TILE_RADIUS,
+                border: `1px solid ${on ? ACCENT : HAIRLINE}`, background: on ? ACCENT : SURFACE,
+                color: on ? ON_DARK : INK_3, fontFamily: "inherit", fontSize: 10, fontWeight: 700,
+                cursor: locked ? "default" : "pointer"
+              }
+            }, DOW_INITIALS[dow]);
+          }))),
+      repeats && h("div", { key: "b", style: { position: "relative", display: "flex", alignItems: "center", gap: 8 } },
+        editRepeatEnd
+          ? [
+            h("span", { key: "l", style: { fontSize: fs, color: INK_3 } }, "Until"),
+            dateTarget("d", editRepeatEnd, setEditRepeatEnd, "End date", fmtDialogDay(editRepeatEnd), dateBox),
+            h("button", {
+              key: "x", type: "button", "aria-label": "No end date", title: "No end date", onClick: () => setEditRepeatEnd(""),
+              style: { width: 28, height: 28, border: "none", background: "none", color: INK_3, fontSize: 17, padding: 0, cursor: "pointer" }
+            }, "×")
+          ]
+          : dateTarget("add", "", setEditRepeatEnd, "End date", "+ End date", dateLink))
+    ]);
+  } else {
+    // Opening Repeat on something that doesn't repeat starts it at Weekly on
+    // the activity's own day: the usual answer, already chosen.
+    repeatRow = closedRow("repeat", DIALOG_ICONS.repeat, repeatText, repeats, null, repeats ? null : () => {
+      setEditRepeatDays([dowOfDs(ds)]);
+      setEditRepeat(REPEAT_WEEKLY);
+    });
+  }
+
+  // Link
+  let linkRow;
+  if (openRow === "link") {
+    linkRow = openRowEl("link", DIALOG_ICONS.link, "Link", h("input", {
+      type: "url", inputMode: "url", autoCapitalize: "off", autoCorrect: "off", autoFocus: true,
+      value: editLinkUrl || "", placeholder: "https://", "aria-label": "Link",
+      onChange: e => setEditLinkUrl(e.target.value.trim() || null),
+      onKeyDown: e => { if (e.key === "Enter") onSave(); if (e.key === "Escape") close(); },
+      style: { ...fieldBox, width: "100%" }
+    }));
+  } else {
+    const shown = editLinkUrl ? editLinkUrl.replace(/^https?:\/\/(www\.)?/, "") : "Add a link";
+    linkRow = closedRow("link", DIALOG_ICONS.link, shown, !!editLinkUrl);
+  }
+
+  // ---- Window -------------------------------------------------------------
+  return h("div", {
+    onClick: close,
     className: "ilm-sheet-overlay",
-    style: {
-      position: "fixed",
-      inset: 0,
-      background: "rgba(28,25,23,0.4)",
-      zIndex: 1000,
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center"
-    }
-  }, /*#__PURE__*/React.createElement("div", {
+    style: { position: "fixed", inset: 0, background: "rgba(28,25,23,0.4)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center" }
+  }, h("div", {
     className: "ilm-sheet",
+    role: "dialog", "aria-label": isNew ? "New activity" : "Activity",
     onClick: e => e.stopPropagation(),
     style: {
-      background: SURFACE,
-      borderRadius: 14,
-      padding: 22,
-      width: 340,
-      maxWidth: "90vw",
-      boxShadow: "0 12px 40px rgba(0,0,0,0.22)",
-      display: "flex",
-      flexDirection: "column",
-      gap: 14,
-      fontFamily: "'DM Sans',sans-serif"
+      background: SURFACE, borderRadius: 14, padding: "12px 22px 20px", width: 380, maxWidth: "92vw",
+      boxSizing: "border-box", boxShadow: "0 12px 40px rgba(0,0,0,0.22)",
+      display: "flex", flexDirection: "column", gap: 16, fontFamily: "'DM Sans',sans-serif"
     }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: 10,
-      minHeight: 28
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: { fontFamily: "'Fraunces',Georgia,serif",
-      fontSize: 22,
-      fontWeight: 600,
-      color: INK,
-      lineHeight: 1.15
-    }
-  }, editingItem?.isNew ? "New event" : "Edit event"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      alignItems: "center",
-      gap: 6
-    }
-  }, reflectButton)), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      alignItems: "center",
-      gap: 6
-    }
-  }, /*#__PURE__*/React.createElement("input", {
-    value: editName,
-    onChange: e => setEditName(e.target.value),
-    onKeyDown: e => {
-      if (e.key === "Enter") saveEdit();
-      if (e.key === "Escape") setEditingItem(null);
-    },
-    autoFocus: true,
-    placeholder: "Event name",
-    style: {
-      flex: 1,
-      minWidth: 0,
-      border: `1px solid ${HAIRLINE}`,
-      borderRadius: 8,
-      padding: "9px 11px",
-      fontSize: 13,
-      fontFamily: "inherit",
-      outline: "none",
-      color: INK
-    }
-  }), doneButton), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 10,
-      letterSpacing: "0.1em",
-      textTransform: "uppercase",
-      color: INK_3,
-      fontWeight: 600
-    }
-  }, "Pillars"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      flexWrap: "wrap",
-      gap: 6
-    }
-  }, cats.map(cat => {
-    const sel = editPillarIds.includes(cat.id);
-    return /*#__PURE__*/React.createElement("button", {
-      key: cat.id,
-      onClick: () => togglePillarForEdit(cat.id),
+  },
+    actionBar,
+    h("input", {
+      value: editName,
+      onChange: e => setEditName(e.target.value),
+      onKeyDown: e => { if (e.key === "Enter") onSave(); if (e.key === "Escape") close(); },
+      autoFocus: isNew,
+      placeholder: "New activity",
+      "aria-label": "Activity name",
       style: {
-        display: "flex",
-        alignItems: "center",
-        gap: 5,
-        fontSize: 10,
-        fontWeight: 700,
-        letterSpacing: "0.07em",
-        textTransform: "uppercase",
-        fontFamily: "inherit",
-        cursor: "pointer",
-        padding: "4px 9px",
-        ...pillarChip(cat, sel)
+        width: "100%", boxSizing: "border-box", border: "none", borderBottom: `1px solid ${HAIRLINE}`,
+        background: "none", outline: "none", padding: "0 0 8px", marginTop: actionBar ? 0 : 8,
+        fontFamily: "'Fraunces',Georgia,serif", fontSize: 22, fontWeight: 600, color: INK
       }
-    }, cat.label);
-  })), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "space-between"
-    }
-  }, /*#__PURE__*/React.createElement("span", {
-    style: {
-      fontSize: 10,
-      letterSpacing: "0.1em",
-      textTransform: "uppercase",
-      color: INK_3,
-      fontWeight: 600
-    }
-  }, "Day and time"), /*#__PURE__*/React.createElement("button", {
-    type: "button",
-    role: "switch",
-    "aria-checked": !editUnscheduled,
-    onClick: () => setEditUnscheduled(prev => !prev),
-    style: {
-      position: "relative",
-      width: 36,
-      height: 20,
-      borderRadius: 10,
-      border: "none",
-      cursor: "pointer",
-      background: editUnscheduled ? NEUTRAL_OUTLINE : ACCENT,
-      transition: "background 0.15s ease",
-      padding: 0,
-      flexShrink: 0
-    }
-  }, /*#__PURE__*/React.createElement("span", {
-    style: {
-      position: "absolute",
-      top: 2,
-      left: editUnscheduled ? 2 : 18,
-      width: 16,
-      height: 16,
-      borderRadius: "50%",
-      background: SURFACE,
-      boxShadow: "0 1px 2px rgba(0,0,0,0.25)",
-      transition: "left 0.15s ease"
-    }
-  }))), touchDayField, !editUnscheduled && /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      flexDirection: "column",
-      gap: 8,
-      padding: "2px 2px 0"
-    }
-  }, /*#__PURE__*/React.createElement("label", {
-    style: {
-      display: "flex",
-      flexDirection: "column",
-      gap: 4,
-      fontSize: 10,
-      color: INK_3,
-      fontWeight: 600,
-      textTransform: "uppercase",
-      letterSpacing: "0.1em"
-    }
-  }, "Day", /*#__PURE__*/React.createElement("input", {
-    type: "date",
-    value: editDate || "",
-    onChange: e => setEditDate(e.target.value),
-    style: {
-      border: `1px solid ${HAIRLINE}`,
-      borderRadius: 8,
-      padding: "7px 8px",
-      fontSize: 13,
-      fontFamily: "inherit",
-      outline: "none",
-      color: INK
-    }
-  })), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      gap: 10
-    }
-  }, /*#__PURE__*/React.createElement("label", {
-    style: {
-      display: "flex",
-      flexDirection: "column",
-      gap: 4,
-      fontSize: 10,
-      color: INK_3,
-      fontWeight: 600,
-      textTransform: "uppercase",
-      letterSpacing: "0.1em",
-      flex: 1
-    }
-  }, "Start", /*#__PURE__*/React.createElement(TimeField, {
-    value: editStart,
-    inputStyle: timeInputStyle,
-    onChange: (raw, isTyping) => {
-      if (!raw) {
-        setEditStart(raw);
-        return;
-      }
-      const nextStart = isTyping ? raw : snapToQuarter(raw);
-      const prevStart = timeToMin(editStart);
-      let prevEnd = timeToMin(editEnd);
-      if (prevEnd <= prevStart) prevEnd += 1440;
-      const dur = Math.max(CAL_MIN_DURATION, prevEnd - prevStart);
-      setEditStart(nextStart);
-      setEditEnd(minToTime(timeToMin(nextStart) + dur));
-    }
-  })), /*#__PURE__*/React.createElement("label", {
-    style: {
-      display: "flex",
-      flexDirection: "column",
-      gap: 4,
-      fontSize: 10,
-      color: INK_3,
-      fontWeight: 600,
-      textTransform: "uppercase",
-      letterSpacing: "0.1em",
-      flex: 1
-    }
-  }, "End", /*#__PURE__*/React.createElement(TimeField, {
-    value: editEnd,
-    inputStyle: timeInputStyle,
-    onChange: (raw, isTyping) => {
-      if (!raw) {
-        setEditEnd(raw);
-        return;
-      }
-      setEditEnd(isTyping ? raw : snapToQuarter(raw));
-    }
-  })))), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      flexDirection: "column",
-      gap: 8,
-      paddingTop: 2
-    }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 10,
-      letterSpacing: "0.1em",
-      textTransform: "uppercase",
-      color: INK_3,
-      fontWeight: 600
-    }
-  }, "Repeat"), /*#__PURE__*/React.createElement("select", {
-    value: editRepeat,
-    onChange: e => {
-      const next = e.target.value;
-      // Leaving Every day for a weekly repeat starts from the event's own day
-      // rather than all seven lit, which would just be Every day again.
-      if (editRepeat === REPEAT_DAILY && next !== REPEAT_DAILY) setEditRepeatDays([dowOfDs(editDate || editingItem?.ds)]);
-      setEditRepeat(next);
-    },
-    style: {
-      border: `1px solid ${HAIRLINE}`,
-      borderRadius: 8,
-      padding: "8px 9px",
-      fontSize: 13,
-      fontFamily: "inherit",
-      outline: "none",
-      color: INK,
-      background: SURFACE,
-      cursor: "pointer"
-    }
-  }, /*#__PURE__*/React.createElement("option", { value: REPEAT_NONE }, "Doesn't repeat"), /*#__PURE__*/React.createElement("option", { value: REPEAT_DAILY }, "Every day"), /*#__PURE__*/React.createElement("option", { value: REPEAT_WEEKLY }, "Every week"), /*#__PURE__*/React.createElement("option", { value: REPEAT_BIWEEKLY }, "Every other week")),
-  // The day picker is what lets one control cover "every weekday", "Tue and
-  // Thu" and "just Mondays" without a menu of named presets for each. The
-  // event's own day is always lit and can't be turned off, so the setting
-  // can never describe a series the event itself isn't part of.
-  editRepeat !== REPEAT_NONE && editRepeat !== REPEAT_DAILY && /*#__PURE__*/React.createElement("div", {
-    style: { display: "flex", gap: 4 }
-  }, [1, 2, 3, 4, 5, 6, 0].map(dow => {
-    const on = editRepeatDays.includes(dow);
-    // The one chip that can't be turned off is the last one left on.
-    const locked = on && editRepeatDays.length === 1;
-    return /*#__PURE__*/React.createElement("button", {
-      key: dow,
-      type: "button",
-      onClick: () => toggleRepeatDay(dow),
-      title: locked ? `${DOW_SHORT[dow]} — a repeat needs at least one day` : DOW_SHORT[dow],
-      style: {
-        flex: 1,
-        height: 30,
-        borderRadius: 15,
-        border: `1px solid ${on ? ACCENT : HAIRLINE}`,
-        background: on ? ACCENT : SURFACE,
-        color: on ? ON_DARK : MUTED,
-        fontSize: 11,
-        fontWeight: 700,
-        fontFamily: "inherit",
-        cursor: locked ? "default" : "pointer",
-        padding: 0,
-        transition: "background 0.12s ease, color 0.12s ease"
-      }
-    }, DOW_INITIALS[dow]);
-  })), editRepeat !== REPEAT_NONE && /*#__PURE__*/React.createElement("label", {
-    style: {
-      display: "flex",
-      alignItems: "center",
-      gap: 8,
-      fontSize: 10,
-      color: INK_3,
-      fontWeight: 600,
-      textTransform: "uppercase",
-      letterSpacing: "0.1em"
-    }
-  }, "Ends", /*#__PURE__*/React.createElement("input", {
-    type: "date",
-    value: editRepeatEnd,
-    onChange: e => setEditRepeatEnd(e.target.value),
-    style: {
-      border: `1px solid ${HAIRLINE}`,
-      borderRadius: 8,
-      padding: "6px 8px",
-      fontSize: 12,
-      fontFamily: "inherit",
-      outline: "none",
-      color: INK,
-      flex: 1
-    }
-  }), editRepeatEnd && /*#__PURE__*/React.createElement("button", {
-    type: "button",
-    onClick: () => setEditRepeatEnd(""),
-    title: "No end date",
-    style: {
-      background: "none",
-      border: "none",
-      cursor: "pointer",
-      fontSize: 14,
-      color: FAINT,
-      padding: 0,
-      lineHeight: 1
-    }
-  }, "×")), editRepeat !== REPEAT_NONE && /*#__PURE__*/React.createElement("div", {
-    style: { fontSize: 11, color: INK_3, lineHeight: 1.4 }
-  }, describeRule({ freq: editRepeat, byDay: editRepeatDays, endDs: editRepeatEnd || null }), !editRepeatEnd && " — no end date")), linkField, /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "flex-end",
-      gap: 8,
-      marginTop: 4,
-      paddingTop: 12,
-      borderTop: `1px solid ${HAIRLINE}`
-    }
-  }, deleteButton, /*#__PURE__*/React.createElement("button", {
-    onClick: () => setEditingItem(null),
-    style: {
-      background: "none",
-      border: "none",
-      cursor: "pointer",
-      fontSize: 12,
-      color: INK_3,
-      fontFamily: "inherit",
-      padding: "7px 10px"
-    }
-  }, "Cancel"), /*#__PURE__*/React.createElement("button", {
-    onClick: saveEdit,
-    style: {
-      background: ACCENT,
-      border: "none",
-      cursor: "pointer",
-      fontSize: 12,
-      fontWeight: 600,
-      color: ON_DARK,
-      fontFamily: "inherit",
-      padding: "7px 16px",
-      borderRadius: 8
-    }
-  }, "Save"))));
+    }),
+    h("div", { style: { display: "flex", flexWrap: "wrap", gap: touch ? 7 : 6 } },
+      cats.map(cat => h("button", {
+        key: cat.id, type: "button", onClick: () => togglePillarForEdit(cat.id), "aria-pressed": editPillarIds.includes(cat.id),
+        style: {
+          display: "flex", alignItems: "center", fontSize: touch ? 11 : 10, fontWeight: 700, letterSpacing: "0.07em",
+          textTransform: "uppercase", fontFamily: "inherit", cursor: "pointer", padding: touch ? "8px 11px" : "4px 9px",
+          ...pillarChip(cat, editPillarIds.includes(cat.id))
+        }
+      }, cat.label))),
+    h("div", { style: { display: "flex", flexDirection: "column", borderTop: `1px solid ${HAIRLINE}` } },
+      whenRow, repeatRow, linkRow),
+    h("div", { style: { display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8 } },
+      h("button", {
+        type: "button", onClick: close,
+        style: { border: "none", background: "none", cursor: "pointer", fontSize: 13, color: INK_3, fontFamily: "inherit", padding: touch ? "11px 14px" : "8px 10px" }
+      }, "Cancel"),
+      h("button", {
+        type: "button", onClick: () => onSave(),
+        style: { border: "none", background: ACCENT, cursor: "pointer", fontSize: 13, fontWeight: 600, color: ON_DARK, fontFamily: "inherit", padding: touch ? "11px 22px" : "8px 18px", borderRadius: 8 }
+      }, "Save"))));
 }
-
 // ---------------------------------------------------------------------------
 // Modal
 //
@@ -15237,9 +15024,9 @@ function Planner() {
     });
     entryStore.apply(prev => entryOps.removeEntry(prev, ds, entryId));
   }
-  function createCalendarItem(ds, pillars, name, linkUrl, sched, insertInfo) {
+  function createCalendarItem(ds, pillars, name, linkUrl, sched, insertInfo, id) {
     const text = linkUrl ? `[${name}](${linkUrl})` : name;
-    entryStore.apply(prev => entryOps.create(prev, ds, { text, pillars, sched, insertInfo }).next);
+    entryStore.apply(prev => entryOps.create(prev, ds, { text, pillars, sched, insertInfo, id }).next);
   }
   // Tend is excluded: a week spent entirely on errands should not read as a
   // full one. The count is meant to describe the life, not the maintenance.
@@ -15343,10 +15130,11 @@ function Planner() {
   const {
     editingItem, setEditingItem, editName, editPillarIds, editLinkUrl,
     editUnscheduled, editDate, editStart, editEnd,
-    editRepeat, editRepeatDays, editRepeatEnd,
+    editRepeat, editRepeatDays, editRepeatEnd, editDone,
     openEditById, openCreate
   } = dlg;
-  function saveEdit() {
+  function saveEdit(opts) {
+    const reflectAfter = !!(opts && opts.reflect === true);
     if (!editName.trim()) {
       setEditingItem(null);
       return;
@@ -15388,10 +15176,20 @@ function Planner() {
       return;
     }
     if (editingItem?.isNew) {
-      if (repeats) {
-        startSeries(draft, null, null);
-      } else {
-        createCalendarItem(targetDs, finalPillars, editName.trim(), editLinkUrl, sched);
+      // The new entry gets its id up front so Done and a reflection can find
+      // it. A repeating one is adopted as its series' first occurrence, the
+      // same way an existing activity becomes repeating.
+      const id = genEntryId();
+      createCalendarItem(targetDs, finalPillars, editName.trim(), editLinkUrl, sched, undefined, id);
+      if (repeats) startSeries(draft, targetDs, id);
+      const doneNow = !!editDone && !(targetDs > todayStr);
+      if (doneNow) entryStore.apply(prev => entryOps.setDone(prev, targetDs, id, true));
+      if (reflectAfter) {
+        const pcs = finalPillars.map(pid => displayCatById[pid]).filter(Boolean);
+        const c = pcs[0] || UNTAGGED_CAT;
+        setEditingItem(null);
+        openReflectWithItem(editName.trim(), c.label, c.color, targetDs, doneNow, pcs);
+        return;
       }
     } else if (editingItem) {
       editCalendarItemById(editingItem.ds, editingItem.entryId, editName.trim(), finalPillars, editLinkUrl, sched, targetDs);
@@ -15625,7 +15423,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v12.1.10";
+  const APP_VERSION = "v12.1.15";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
@@ -15927,6 +15725,7 @@ return /*#__PURE__*/React.createElement("div", {
   }), restoreNote && /*#__PURE__*/React.createElement(ImportToast, {
     importConfirm: restoreNote, setImportConfirm: setRestoreNote
   }),  editingItem && /*#__PURE__*/React.createElement(EventDialog, {
+    key: editingItem.isNew ? `new:${editingItem.ds}` : `${editingItem.ds}:${editingItem.entryId}`,
     dlg: dlg,
     cats: cats,
     onSave: saveEdit,
