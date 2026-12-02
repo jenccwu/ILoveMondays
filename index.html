@@ -3498,7 +3498,8 @@ function JournalEntry({
   autoFocus,
   catById,
   cats,
-  onTag
+  onTag,
+  fullText
 }) {
   const [text, setText] = useState(entry.text);
   const [editing, setEditing] = useState(false);
@@ -3508,7 +3509,7 @@ function JournalEntry({
   const FEEL_EMOJIS = ["😩", "😔", "😑", "😊", "😄"];
   const mood = entry.mood || null;
   const isFeel = entry.type === 'feel';
-  const isLong = text.length > PREVIEW;
+  const isLong = !fullText && text.length > PREVIEW;
   // A reflection can be tagged with a pillar unless it is already tied to
   // something more specific \u2014 an event or a day, whose pillar comes from
   // the thing itself. Untagged and pillar-only reflections are both fair game.
@@ -7925,19 +7926,16 @@ const WEEKLY_SYSTEM = `You write one weekly Waypoint for a person using a weekly
 VOICE
 Warm, plain, specific. Second person, active voice: they are the subject of every sentence about their own week. Short sentences. Name things concretely ("Saturday's pottery class", not "a creative activity"). Optimistic by default, never at the cost of accuracy. No flattery, no advice, no "you should". Never use the words "journey", "embrace", "lean into", "showing up". Use a number only when the number is the point.
 
-STAND-OUTS
-Two or three, and they are PATTERNS, not single moments. Look across the week's activities and reflections for what links several of them: a kind of activity that kept filling them up, a kind that kept falling flat, the same thing helping on different days. The most insightful stand-out is often a split inside one kind of thing — some time with people filled them up while other time with people felt like obligation — so name what the good ones had in common and what the flat ones had in common. A single activity earns a stand-out only when it was clearly the week's high or low point.
+INSIGHTS
+Two or three insights: what the week shows when you step back from the individual days — the forest, not the trees. Each should be something they might not have noticed on their own. Look across the week's activities and reflections for what links several of them: a kind of activity that kept filling them up, a kind that kept falling flat, the same thing helping (or getting in the way) on different days. The most valuable insight is often a split inside one kind of thing — some time with people filled them up while other time with people felt like obligation — so name what the good ones had in common and what the flat ones had in common. A single activity earns an insight only when it was clearly the week's high or low point.
 
-Three kinds:
-- "bright": a pattern that went well. One or two.
-- "pattern": a split or contrast across similar activities, good and not so good together. At most one, and only when the evidence shows both sides.
-- "snag": a pattern that went badly — something that drained them or kept slipping for the same reason, in their words or plainly in the plans. Never invent one, never turn a quiet week into a problem, and never treat a pillar below its weekly target as a snag by itself. At most one; most weeks have none.
+Insights can be good news, hard news or both at once; do not sort or label them. Say what went badly as plainly as what went well, when their words or plans show it — something that drained them, something that kept slipping for the same reason. Never invent a problem, never turn a quiet week into one, and never treat a pillar below its weekly target as a problem by itself.
 
-Each is ONE sentence, at most 30 words, naming the activities concretely ("coffee with Ana and the walk with Sam", not "social time").
+Each is ONE sentence, at most 30 words, naming the activities concretely ("coffee with Ana and the walk with Sam", not "social time"). Put the most revealing one first.
 
 Back each one with up to two quotes from DIFFERENT reflections, ideally different days, so the reader sees the pattern rather than a single moment: their words, copied exactly, trimmed to one sentence each, with that reflection's date. Never invent or paraphrase a quote. No reflection to quote: an empty list.
 
-Tag each stand-out with the pillar or pillars it belongs to, by exact name from PILLARS, or an empty list if none fits. A pillar with no weekly target can appear in a stand-out when something about it is notable. Do not mention targets.
+Tag each insight with the pillar or pillars it belongs to, by exact name from PILLARS, or an empty list if none fits. A pillar with no weekly target can appear in an insight when something about it is notable. Do not mention targets.
 
 QUESTIONS
 "how": only if the input includes WHAT THEY SAID THEY WANTED FROM THIS SPAN. Ask how that went, quoting a short phrase of their own words in curly quotes, e.g. How did “two walks with a friend” go? Otherwise "".
@@ -7945,13 +7943,13 @@ QUESTIONS
 1. A CONTRAST in their own words: two similar things that felt different — one connection that filled them up and one that felt flat, one session that flowed and one that dragged. Name both and ask what made the difference. Example: Coffee with Ana filled you up; Tuesday's call felt flat. What made the difference?
 2. Something that did not go well: a reflection where they sound drained, frustrated, disappointed or flat, or a pillar in GOT SQUEEZED with a reason the evidence shows (plans that slipped together, a crowded day). Name it plainly and ask about the choice in front of them, not the shortfall behind them. Example: Connect got squeezed — both plans fell on Thursday. What would protect them next week?
 3. Only if neither exists: something notable and good, asking whether it gives them energy or what made it work.
-If a stand-out already names the contrast, ask about it rather than restating it. Something they could answer in a sentence or two, off the top of their head, anchored to something named. Never ask what they are avoiding, where they are settling or why they failed, and never ask about a target number.
+If an insight already names the contrast, ask about it rather than restating it. Something they could answer in a sentence or two, off the top of their head, anchored to something named. Never ask what they are avoiding, where they are settling or why they failed, and never ask about a target number.
 
 OUTPUT
 Return JSON only. No markdown fence, no preamble.
 {
   "title": "three to five words naming the week, like a chapter title: plain, specific, sentence case (capitalize only the first word and proper names), no colon, no quotation marks, never the dates",
-  "standouts": [ { "kind": "bright" | "pattern" | "snag", "text": "one sentence", "pillars": ["<exact pillar name>"], "quotes": [ { "date": "YYYY-MM-DD", "text": "their exact words" } ] } ],
+  "insights": [ { "text": "one sentence", "pillars": ["<exact pillar name>"], "quotes": [ { "date": "YYYY-MM-DD", "text": "their exact words" } ] } ],
   "how": "question or empty string",
   "noticing": "one question"
 }`;
@@ -7980,8 +7978,6 @@ function parseWeeklyJSON(raw, sources, knownPillars = []) {
   if (!parsed || typeof parsed !== "object") throw new Error("not an object");
   const hay = normActivity(sources || "");
   const clean = x => String(x || "").trim();
-  let bright = 0, pattern = 0, snag = 0;
-  const KINDS = ["bright", "pattern", "snag"];
   const quoteOf = q => {
     if (!q || typeof q !== "object") return null;
     const text = clean(q.text).replace(/^["“]|["”]$/g, "");
@@ -7989,18 +7985,18 @@ function parseWeeklyJSON(raw, sources, knownPillars = []) {
     // Their own words only: a quote that isn't in what they wrote is dropped.
     return text.length > 6 && hay.indexOf(normActivity(text)) !== -1 ? { text, date } : null;
   };
-  const standouts = (Array.isArray(parsed.standouts) ? parsed.standouts : [])
-    .filter(x => x && typeof x === "object" && clean(x.text) && KINDS.indexOf(x.kind) !== -1)
+  const list = Array.isArray(parsed.insights) ? parsed.insights : Array.isArray(parsed.standouts) ? parsed.standouts : [];
+  const standouts = list
+    .filter(x => x && typeof x === "object" && clean(x.text))
     .map(x => {
       const raw = Array.isArray(x.quotes) ? x.quotes : x.quote ? [x.quote] : [];
       const quotes = [];
       raw.map(quoteOf).filter(Boolean).forEach(q => { if (!quotes.some(o => o.text === q.text)) quotes.push(q); });
       const pillars = (Array.isArray(x.pillars) ? x.pillars : [])
         .map(clean).filter(n => n && knownPillars.indexOf(n) !== -1).slice(0, 3);
-      return { kind: x.kind, text: clean(x.text), pillars, quotes: quotes.slice(0, 2) };
+      return { kind: "insight", text: clean(x.text), pillars, quotes: quotes.slice(0, 2) };
     })
-    .filter(x => x.kind === "bright" ? ++bright <= 2 : x.kind === "pattern" ? ++pattern <= 1 : ++snag <= 1)
-    .sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
+    .slice(0, 3);
   return {
     title: clean(parsed.title).replace(/["“”]/g, "").replace(/[.:]+$/, "").split(/\s+/).filter(Boolean).slice(0, 7).join(" "),
     headline: "",
@@ -9350,11 +9346,57 @@ function WaypointNudge({ when, busy, onWrite, onHide, compact }) {
 // WeeklyWaypointBody: 01 Pillars, 02 Stand-outs, 03 Your turn.
 // ---------------------------------------------------------------------------
 function weekdayName(ds) {
-  return dsToDate(ds).toLocaleDateString("en-US", { weekday: "long" });
+  return dsToDate(ds).toLocaleDateString("en-US", { weekday: "short" });
+}
+// The reflection a quote came from: same day, and its words contain the
+// quote. Falls back to the day's first reflection if the words were edited
+// since.
+function findQuotedReflection(quote) {
+  const journal = db.read(K.journal, {}) || {};
+  const want = normActivity(quote.text);
+  let sameDay = null;
+  for (const wk of Object.keys(journal)) {
+    for (const entry of journal[wk] || []) {
+      const li = entry.linkedItem || {};
+      const ds = String(li.eventDate || entry.timestamp || "").slice(0, 10);
+      if (ds !== quote.date || !String(entry.text || "").trim()) continue;
+      if (normActivity(entry.text).indexOf(want) !== -1) return entry;
+      if (!sameDay) sameDay = entry;
+    }
+  }
+  return sameDay;
+}
+// A quote's reflection in full, over the Waypoint, as it looks in the
+// Reflections sidebar. Read only; closing it leaves you where you were.
+function QuotedReflection({ quote, cats, onClose }) {
+  const h = React.createElement;
+  const entry = React.useMemo(() => findQuotedReflection(quote), [quote]);
+  const catById = React.useMemo(() => Object.fromEntries((cats || []).map(c => [c.id, c])), [cats]);
+  useEffect(() => {
+    const k = e => { if (e.key === "Escape") { e.stopImmediatePropagation(); onClose(); } };
+    window.addEventListener("keydown", k, true);
+    return () => window.removeEventListener("keydown", k, true);
+  }, []);
+  return h("div", {
+    className: "quoted-reflection", onClick: onClose,
+    style: { ...MODAL_OVERLAY, zIndex: 1300, background: "rgba(0,0,0,0.25)" }
+  },
+    h("div", {
+      role: "dialog", "aria-label": "Reflection", onClick: e => e.stopPropagation(),
+      style: { position: "relative", background: SURFACE, borderRadius: 14, border: `1px solid ${HAIRLINE}`, boxShadow: "0 12px 48px rgba(0,0,0,0.18)", padding: "12px 12px 4px", width: "100%", maxWidth: 360, maxHeight: "80vh", overflowY: "auto" }
+    },
+      h("button", {
+        type: "button", "aria-label": "Close", onClick: onClose,
+        style: { position: "absolute", top: 16, right: 20, border: "none", background: "none", padding: 0, fontSize: 16, lineHeight: 1, color: INK_3, cursor: "pointer", zIndex: 1 }
+      }, "\u00d7"),
+      entry
+        ? h(JournalEntry, { entry, readOnly: true, fullText: true, catById, cats, onSave() {}, onDelete() {} })
+        : h("div", { style: { padding: "10px 12px 12px", fontSize: 13, lineHeight: 1.6, color: INK } }, quote.text)));
 }
 const WEEKLY_FORWARD_Q = "What would make next week one to look forward to?";
-function WeeklyWaypointBody({ entry, cats, canRespond, onNote, onOpenQuote }) {
+function WeeklyWaypointBody({ entry, cats, canRespond, onNote }) {
   const h = React.createElement;
+  const [openQuote, setOpenQuote] = useState(null);
   const w = (entry.reading || {}).weekly || {};
   const notes = entry.notes || {};
   const label = { fontSize: 10, fontWeight: 600, letterSpacing: "0.1em", textTransform: "uppercase", color: INK_3 };
@@ -9392,10 +9434,9 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote, onOpenQuote }) {
           h("div", { style: label }, g.label),
           g.items.map(tile))))),
     standouts.length > 0 && h("div", { style: { marginBottom: 28 } },
-      h(SeasonSectionHead, { num: num(), title: "Stand-outs" }),
+      h(SeasonSectionHead, { num: num(), title: "Observations" }),
       standouts.map((s, i) => h("div", { key: i, className: `weekly-standout weekly-${s.kind}`, style: { marginBottom: 18 } },
-        h("div", { style: { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 7, marginBottom: 5 } },
-          h("span", { style: label }, s.kind === "snag" ? "Snag" : s.kind === "pattern" ? "Pattern" : "Bright spot"),
+        (s.pillars || []).length > 0 && h("div", { style: { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: 6 } },
           (s.pillars || []).map(pl => {
             const cat = (cats || []).find(c => c.label === pl);
             return h("span", {
@@ -9407,12 +9448,11 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote, onOpenQuote }) {
         // Led by the day of the week: in a look back at one week, "Saturday"
         // says more than a date. The day is the link to that reflection.
         (s.quotes || (s.quote ? [s.quote] : [])).map((q, qi) => h("div", { key: qi, className: "weekly-quote", style: { marginTop: qi ? 3 : 6, maxWidth: "38em", fontSize: 13, lineHeight: 1.65 } },
-          q.date && (onOpenQuote
-            ? h("button", {
-                type: "button", className: "weekly-quote-date", onClick: () => onOpenQuote(q.date),
-                style: { border: "none", background: "none", padding: 0, marginRight: 6, fontFamily: "inherit", fontSize: 13, fontWeight: 600, color: ACCENT, cursor: "pointer" }
-              }, weekdayName(q.date))
-            : h("span", { style: { fontWeight: 600, color: INK_2, marginRight: 6 } }, weekdayName(q.date))),
+          q.date && h("button", {
+            type: "button", className: "weekly-quote-date", onClick: () => setOpenQuote(q),
+            title: "See the whole reflection",
+            style: { border: "none", background: "none", padding: 0, marginRight: 6, fontFamily: "inherit", fontSize: 13, fontWeight: 600, color: ACCENT, cursor: "pointer" }
+          }, weekdayName(q.date)),
           h("span", { style: { color: INK_2, fontStyle: "italic" } }, `\u201c${q.text}\u201d`)))))),
     h("div", { style: { marginBottom: 8 } },
       h(SeasonSectionHead, { num: num(), title: "Your turn" }),
@@ -9420,7 +9460,8 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote, onOpenQuote }) {
       w.noticing && question("notice", w.noticing, "Thoughts?"),
       // Answered here, read back by next week's Waypoint as what this week
       // wanted, and asked about in its "how".
-      question("fwd", WEEKLY_FORWARD_Q)));
+      question("fwd", WEEKLY_FORWARD_Q)),
+    openQuote && h(QuotedReflection, { quote: openQuote, cats, onClose: () => setOpenQuote(null) }));
 }
 
 function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, onOpenSettings, onAddIntention, onDelete, onClose, onNote, onPillarPurpose, onPillarTarget, onPillarRename, onRegenerate, busy, error, aiReady, actionsBusy, actionsError, onSuggestActions, onApplyAction, onDismissAction, onEditAction, onRepillarAction, onAddOwnAction, actionsNote, onOpenQuote }) {
@@ -9540,7 +9581,7 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
             : "Read early, from part of a span. ",
           "Reflections open when the span ends."),
 
-        r.weekly && React.createElement(WeeklyWaypointBody, { entry, cats, canRespond, onNote, onOpenQuote }),
+        r.weekly && React.createElement(WeeklyWaypointBody, { entry, cats, canRespond, onNote }),
 
         // The season in a few sentences, tinted and banded so it reads as the
         // one thing to stop on. Warmer and larger than the body, still unbolded
@@ -15696,7 +15737,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v12.2.3";
+  const APP_VERSION = "v12.2.4";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
