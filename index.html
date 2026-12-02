@@ -1599,7 +1599,7 @@ const SIDEBAR_SECTION_LABEL = {
   fontWeight: 600,
   letterSpacing: "0.1em",
   textTransform: "uppercase",
-  color: PLAN_MUTED,
+  color: INK_3,
   margin: "2px 2px 8px"
 };
 // The close × that sits at the top-right of every sidebar.
@@ -1626,7 +1626,7 @@ const PANEL_CLOSE_BTN = {
 // `band` is a colour string when the panel speaks for one pillar, or an array
 // of colours when it speaks for the whole set.
 // ---------------------------------------------------------------------------
-function PanelHeader({ eyebrow, readOnly, title, subtitle, picker, onClose }) {
+function PanelHeader({ eyebrow, readOnly, title, label, subtitle, picker, onClose }) {
   // Every sidebar opens the same way: a small label naming the panel, then a
   // larger serif title naming what you are looking at inside it \u2014 a pillar,
   // the week, a season, the set. The colour that used to sit in a band beside
@@ -1637,7 +1637,7 @@ function PanelHeader({ eyebrow, readOnly, title, subtitle, picker, onClose }) {
     style: { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }
   }, /*#__PURE__*/React.createElement("div", {
     style: { display: "flex", flexDirection: "column", minWidth: 0 }
-  }, /*#__PURE__*/React.createElement("div", {
+  }, (eyebrow || readOnly) && /*#__PURE__*/React.createElement("div", {
     "data-panel-eyebrow": "1",
     style: { fontSize: 10, fontWeight: 600, letterSpacing: "0.1em", textTransform: "uppercase", color: INK_3, marginBottom: 4 }
   }, eyebrow, readOnly && /*#__PURE__*/React.createElement("span", {
@@ -1645,8 +1645,11 @@ function PanelHeader({ eyebrow, readOnly, title, subtitle, picker, onClose }) {
   }, " \u00b7 read only")), /*#__PURE__*/React.createElement("div", {
     "data-panel-title": "1",
     style: { fontFamily: "'Fraunces',Georgia,serif", fontSize: 22, fontWeight: 600, lineHeight: 1.1, color: INK, overflowWrap: "anywhere" }
-  }, title), subtitle && /*#__PURE__*/React.createElement("div", {
-    style: { fontSize: 12, color: INK_2, marginTop: 3 }
+  }, title), label && /*#__PURE__*/React.createElement("div", {
+    "data-panel-label": "1",
+    style: { fontSize: 10, fontWeight: 600, letterSpacing: "0.1em", textTransform: "uppercase", color: INK_3, marginTop: 5 }
+  }, label), subtitle && /*#__PURE__*/React.createElement("div", {
+    style: { fontSize: 13, lineHeight: 1.5, color: INK_2, marginTop: 3, textWrap: "balance" }
   }, subtitle)), /*#__PURE__*/React.createElement("button", {
     onClick: onClose,
     "aria-label": "Close",
@@ -3553,7 +3556,7 @@ function JournalEntry({
   }, /*#__PURE__*/React.createElement("span", {
     style: {
       fontSize: 10,
-      color: MUTED,
+      color: INK_3,
       fontWeight: 500
     }
   }, timeStr), !readOnly && /*#__PURE__*/React.createElement("button", {
@@ -3690,10 +3693,10 @@ function JournalEntry({
   }, /*#__PURE__*/React.createElement("span", {
     style: {
       fontSize: 10,
-      fontWeight: 700,
-      color: REFLECT,
+      fontWeight: 600,
+      color: INK_3,
       textTransform: "uppercase",
-      letterSpacing: "0.08em",
+      letterSpacing: "0.1em",
       flexShrink: 0
     }
   }, "I feel"), mood && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("span", {
@@ -3756,7 +3759,7 @@ function JournalEntry({
       borderTop: `1px solid ${WASH}`
     }
   }, /*#__PURE__*/React.createElement("span", {
-    style: { fontSize: 11, color: MUTED, flexShrink: 0 }
+    style: { fontSize: 11, color: INK_3, flexShrink: 0 }
   }, "Pillar"), /*#__PURE__*/React.createElement(PillarPicker, {
     cats: cats,
     focusId: tagId,
@@ -3789,7 +3792,7 @@ function JournalEntry({
       cursor: "pointer",
       padding: 0,
       fontSize: 11,
-      color: MUTED,
+      color: INK_3,
       fontFamily: "inherit",
       fontWeight: 600
     }
@@ -3857,7 +3860,11 @@ function EditablePillarName({ value, onCommit, textStyle, accentColor, editTitle
         background: "transparent",
         fontFamily: "'DM Sans',sans-serif",
         padding: "1px 0",
-        ...textStyle
+        ...textStyle,
+        // Pillar names display in caps, but the field shows exactly what is
+        // typed, so "Move" is edited as "Move".
+        textTransform: "none",
+        letterSpacing: "normal"
       }
     });
   }
@@ -4012,9 +4019,9 @@ function CatSuggestionItem({label, desc, onClick, disabled, onRename, color, sci
       value: label,
       onCommit: onRename,
       editTitle: "Edit this name before adding",
-      textStyle: { fontSize: 13, color: hovered && !disabled ? INK : PLAN_TEXT, fontWeight: 500, lineHeight: 1.4 }
+      textStyle: { fontSize: 11, color: hovered && !disabled ? INK : PLAN_TEXT, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.07em", lineHeight: 1.4 }
     }) : React.createElement("div", {
-      style: { fontSize: 13, color: hovered && !disabled ? INK : PLAN_TEXT, fontWeight: 500, lineHeight: 1.4 }
+      style: { fontSize: 11, color: hovered && !disabled ? INK : PLAN_TEXT, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.07em", lineHeight: 1.4 }
     }, label),
     desc ? React.createElement("div", {
       style: { fontSize: 11, color: PLAN_MUTED, marginTop: 2, lineHeight: 1.4 }
@@ -5186,7 +5193,7 @@ function TimeField({ value, onChange, inputStyle }) {
     },
     style: optStyle(h === h12)
   }, h)))), /*#__PURE__*/React.createElement("span", {
-    style: { color: MUTED, fontSize: 13, fontWeight: 600 }
+    style: { color: INK_3, fontSize: 13, fontWeight: 600 }
   }, ":"), /*#__PURE__*/React.createElement("span", {
     style: { position: "relative" }
   }, /*#__PURE__*/React.createElement("button", {
@@ -6261,7 +6268,7 @@ function CalendarView({
     // announced.
     style: {
       fontSize: 10,
-      color: MUTED,
+      color: INK_3,
       textAlign: "right",
       paddingRight: 8,
       paddingTop: 6,
@@ -6293,7 +6300,7 @@ function CalendarView({
       height: CAL_HOUR_PX,
       borderTop: `1px solid ${WASH}`,
       fontSize: 10,
-      color: MUTED,
+      color: INK_3,
       textAlign: "right",
       paddingRight: 8,
       boxSizing: "border-box",
@@ -8616,7 +8623,7 @@ function SeasonEvidence({ evidence }) {
   const rest = Math.max(0, count - 1);
   const shown = open ? ordered : ordered.slice(0, 1);
   const line = React.createElement("div", {
-    style: { fontSize: 13, fontWeight: 700, color: ACCENT, marginBottom: 8 }
+    style: { fontSize: 10, fontWeight: 600, letterSpacing: "0.1em", textTransform: "uppercase", color: INK_3, marginBottom: 8 }
   }, "In your words");
   return React.createElement("div", {
     className: "season-evidence",
@@ -8630,8 +8637,8 @@ function SeasonEvidence({ evidence }) {
   },
     line,
     shown.map((ev, i) => React.createElement("div", { key: i, style: { marginBottom: i === shown.length - 1 ? 0 : 10 } },
-      React.createElement("div", { style: { fontSize: 11, fontWeight: 600, color: MUTED } }, fmtShortDate(ev.date)),
-      React.createElement("div", { style: { fontSize: 13, lineHeight: 1.6, color: INK_2, marginTop: 1 } }, quote(ev.text))
+      React.createElement("div", { style: { fontSize: 11, fontWeight: 600, color: INK_3} }, fmtShortDate(ev.date)),
+      React.createElement("div", { style: { fontSize: 13, lineHeight: 1.65, color: INK_2, fontStyle: "italic", marginTop: 1 } }, quote(ev.text))
     )),
     // Only the count opens the rest. Clicking anywhere used to collapse a
     // quote mid-sentence, which is a strange thing to have happen while you
@@ -8645,7 +8652,7 @@ function SeasonEvidence({ evidence }) {
         padding: 0,
         cursor: "pointer",
         fontFamily: "inherit",
-        fontSize: 12,
+        fontSize: 13,
         fontWeight: 600,
         color: ACCENT,
         textDecoration: "underline",
@@ -8713,11 +8720,11 @@ function SeasonPillarRow({ row, cat, note, pillarNote, canEdit, goalFor, onNote,
   return React.createElement("div", {
     style: { borderLeft: `3px solid ${deep}`, paddingLeft: 10, marginBottom: 16 }
   },
-    React.createElement("div", { style: { fontSize: 13, fontWeight: 700, color: INK } }, name),
+    React.createElement("div", { style: { fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.07em", color: INK } }, name),
     purpose && React.createElement("div", {
       style: { fontSize: 13, lineHeight: 1.55, color: INK_2, marginTop: 1 }
     }, purpose),
-    React.createElement("div", { style: { fontSize: 11, color: MUTED, marginTop: 2 } },
+    React.createElement("div", { style: { fontSize: 11, color: INK_3, marginTop: 2 } },
       `${row.perWeek} days/week${target != null ? ` \u00b7 ${target} intended` : ""} \u00b7 ${row.total} day${row.total === 1 ? "" : "s"} in the season`),
     pillarNote && React.createElement("div", {
       style: { fontSize: 13, lineHeight: 1.6, color: INK_2, marginTop: 3 }
@@ -8741,7 +8748,7 @@ function SeasonPillarRow({ row, cat, note, pillarNote, canEdit, goalFor, onNote,
         fontFamily: "inherit",
         fontSize: 11,
         fontWeight: 600,
-        color: MUTED
+        color: INK_3
       }
     }, adjusting ? "Done adjusting" : "Adjust for next season"),
 
@@ -8819,7 +8826,7 @@ function SeasonPillarRow({ row, cat, note, pillarNote, canEdit, goalFor, onNote,
         })
       ),
       React.createElement("div", { style: { fontSize: 11, lineHeight: 1.5, color: FAINT } },
-        "Remove pillars in My pillars.")
+        "Remove pillars in the Pillars panel.")
     )
   );
 }
@@ -8844,7 +8851,7 @@ function SeasonSectionHead({ num, title, blurb }) {
     React.createElement("div", { style: { minWidth: 0, marginTop: 1 } },
       React.createElement("div", { style: { fontSize: 16, fontWeight: 700, color: ACCENT, lineHeight: 1.25 } }, title),
       blurb && React.createElement("div", {
-        style: { fontSize: 12, lineHeight: 1.55, color: MUTED, marginTop: 4, maxWidth: "36em" }
+        style: { fontSize: 12, lineHeight: 1.55, color: INK_3, marginTop: 4, maxWidth: "36em" }
       }, blurb)
     )
   );
@@ -8888,7 +8895,7 @@ function PillarChipSelect({ value, cats, isNew, offersNew, disabled, onChange, t
     style: {
       appearance: "none", WebkitAppearance: "none", MozAppearance: "none",
       flexShrink: 0, maxWidth: 130,
-      fontSize: 10, fontWeight: 600, fontFamily: "inherit",
+      fontSize: 10, fontWeight: 700, fontFamily: "inherit", textTransform: "uppercase", letterSpacing: "0.07em",
       padding: "3px 16px 3px 7px",
       borderRadius: 3,
       color: ink,
@@ -8933,7 +8940,7 @@ function SeasonActionRow({ item, cats, canEdit, onApply, onDismiss, onEdit, onRe
       }),
       React.createElement("div", { style: { minWidth: 0, fontSize: 13, color: INK, lineHeight: 1.45 } },
         item.text,
-        React.createElement("span", { style: { fontSize: 12, color: MUTED } },
+        React.createElement("span", { style: { fontSize: 12, color: INK_3} },
           isPillar ? " \u2014 added as a new pillar" : ` \u2014 added to your ${item.pillar} ideas`)
       )
     );
@@ -8990,7 +8997,7 @@ function SeasonActionRow({ item, cats, canEdit, onApply, onDismiss, onEdit, onRe
       style: {
         flexShrink: 0,
         border: `${PLAN_BORDER_W}px solid ${ACCENT}`, borderRadius: TILE_RADIUS, background: "transparent",
-        padding: "4px 10px", fontSize: 12, fontWeight: 600, fontFamily: "inherit", color: ACCENT, cursor: "pointer"
+        padding: "4px 10px", fontSize: 13, fontWeight: 600, fontFamily: "inherit", color: ACCENT, cursor: "pointer"
       }
     }, isPillar ? (armed ? "Tap again" : "Add as pillar") : "Add"),
     canEdit && React.createElement("button", {
@@ -9120,7 +9127,7 @@ function SeasonActions({ entry, cats, canEdit, busy, error, note, onSuggest, onA
           style: {
             flexShrink: 0,
             border: `${PLAN_BORDER_W}px solid ${ACCENT}`, borderRadius: TILE_RADIUS, background: "transparent",
-            padding: "4px 10px", fontSize: 12, fontWeight: 600, fontFamily: "inherit", color: ACCENT, cursor: "pointer"
+            padding: "4px 10px", fontSize: 13, fontWeight: 600, fontFamily: "inherit", color: ACCENT, cursor: "pointer"
           }
         }, "Add")
       )
@@ -9154,16 +9161,16 @@ function WaypointLookingForward({ entry, cats, canEdit, onNote, onAddIntention }
   return React.createElement("div", { className: "waypoint-forward", style: { marginBottom: 24 } },
     React.createElement(SeasonSectionHead, { num: "04", title: "Looking forward" }),
     items.length > 0 && React.createElement("div", { style: { marginBottom: 18 } },
-      React.createElement("div", { style: { fontSize: 11, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: MUTED, marginBottom: 10 } }, "In your own words"),
+      React.createElement("div", { style: { fontSize: 10, fontWeight: 600, letterSpacing: "0.1em", textTransform: "uppercase", color: INK_3, marginBottom: 10 } }, "In your own words"),
       items.map((it, i) => {
         const done = added[`intent:${i}`];
         const cat = (cats || []).find(c => c.label === it.pillar);
         return React.createElement("div", { key: i, className: "waypoint-intention", style: { marginBottom: 12, maxWidth: "38em" } },
-          React.createElement("div", { style: { fontSize: 14, lineHeight: 1.6, color: INK, fontStyle: "italic" } }, `\u201c${it.text}\u201d`),
+          React.createElement("div", { style: { fontSize: 13, lineHeight: 1.65, color: INK_2, fontStyle: "italic" } }, `\u201c${it.text}\u201d`),
           React.createElement("div", { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 4 } },
-            it.date && React.createElement("span", { style: { fontSize: 11, color: MUTED } }, fmtShortDate(it.date)),
+            it.date && React.createElement("span", { style: { fontSize: 11, color: INK_3} }, fmtShortDate(it.date)),
             canEdit && (done
-              ? React.createElement("span", { style: { fontSize: 11, color: MUTED } }, `Added to ${done === true ? "Ideas" : done}`)
+              ? React.createElement("span", { style: { fontSize: 11, color: INK_3} }, `Added to ${done === true ? "Ideas" : done}`)
               : cat
                 ? React.createElement("button", {
                     className: "waypoint-add-idea",
@@ -9253,12 +9260,12 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
           }),
           React.createElement("div", { style: { minWidth: 0 } },
             React.createElement("div", {
-              style: { fontSize: 10, fontWeight: 700, letterSpacing: "0.14em", textTransform: "uppercase", color: ACCENT, marginBottom: 4 }
+              style: { fontSize: 10, fontWeight: 600, letterSpacing: "0.1em", textTransform: "uppercase", color: INK_3, marginBottom: 4 }
             }, partial ? "Waypoint \u00b7 Sneak peek" : "Waypoint"),
             React.createElement("div", {
-              style: { fontSize: 22, fontWeight: 700, color: INK, lineHeight: 1.15, marginBottom: 5 }
+              style: { fontFamily: "'Fraunces',Georgia,serif", fontSize: 22, fontWeight: 600, color: INK, lineHeight: 1.15, marginBottom: 5 }
             }, entry.label),
-            React.createElement("div", { style: { fontSize: 11, color: MUTED } },
+            React.createElement("div", { style: { fontSize: 11, color: INK_3} },
               `${fmtShortDate(entry.start)} \u2013 ${fmtShortDate(entry.end)}`,
               entry.counts
                 ? `${typeof entry.counts.done === "number" ? ` \u00b7 ${entry.counts.done} activities` : ""} \u00b7 ${entry.counts.reflections} reflections`
@@ -9320,10 +9327,10 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
           }
         },
           React.createElement("div", {
-            style: { fontSize: 10, fontWeight: 700, letterSpacing: "0.14em", textTransform: "uppercase", color: ACCENT, marginBottom: 7 }
+            style: { fontSize: 10, fontWeight: 600, letterSpacing: "0.1em", textTransform: "uppercase", color: INK_3, marginBottom: 7 }
           }, "Briefly"),
           React.createElement("div", {
-            style: { fontSize: 16, fontWeight: 400, color: INK, lineHeight: 1.7, maxWidth: "34em" }
+            style: { fontSize: 15, fontWeight: 400, color: INK, lineHeight: 1.6, maxWidth: "34em" }
           }, r.headline)
         ),
 
@@ -9383,7 +9390,7 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
               hunch && React.createElement("div", {
                 className: "season-hunch",
                 title: "Only one or two entries so far.",
-                style: { fontSize: 10, fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", color: MUTED, marginBottom: 4 }
+                style: { fontSize: 10, fontWeight: 600, letterSpacing: "0.1em", textTransform: "uppercase", color: INK_3, marginBottom: 4 }
               }, "Just a hunch"),
               // Title and pillars on one line. The chips label the claim rather
               // than floating above it, and a cross-pillar entry still shows
@@ -9392,7 +9399,7 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
                 style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 8, marginBottom: 5 }
               },
                 heading && React.createElement("span", {
-                  style: { fontSize: 14, fontWeight: 700, color: INK, lineHeight: 1.3 }
+                  style: { fontSize: 15, fontWeight: 400, color: INK, lineHeight: 1.6 }
                 }, heading),
                 chips.map((pl, pi) => {
                 const cat = (cats || []).find(c => c.label === pl);
@@ -9400,7 +9407,9 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
                   key: pi,
                   style: {
                     fontSize: 10,
-                    fontWeight: 600,
+                    fontWeight: 700,
+                    letterSpacing: "0.07em",
+                    textTransform: "uppercase",
                     padding: "2px 7px",
                     borderRadius: 3,
                     whiteSpace: "nowrap",
@@ -9439,7 +9448,7 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
             style: { marginBottom: 14 }
           },
             React.createElement("div", {
-              style: { fontSize: 13, lineHeight: 1.68, color: INK_2, maxWidth: "38em" }
+              style: { fontSize: 15, lineHeight: 1.6, color: INK, maxWidth: "38em" }
             }, typeof q === "string" ? q : q.text),
             React.createElement(SeasonNote, {
               value: (entry.notes || {})[`q:${i}`] || "",
@@ -9546,13 +9555,13 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
 // happens in Settings only; this links there.
 function AIModelNote({ onOpenSettings, style, linkOnly = false }) {
   const model = useAIModel();
-  return React.createElement("div", { className: "ai-model-note", style: { fontSize: 11, lineHeight: 1.5, color: MUTED, ...(style || {}) } },
+  return React.createElement("div", { className: "ai-model-note", style: { fontSize: 11, lineHeight: 1.5, color: INK_3, ...(style || {}) } },
     !linkOnly && React.createElement("div", null, "Using ", React.createElement("span", { style: { color: INK_2, fontWeight: 600 } }, aiModelLabel(model))),
     onOpenSettings && React.createElement("button", {
       className: "ai-model-settings-link",
       onClick: onOpenSettings,
       style: {
-        background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 11, color: MUTED,
+        background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 11, color: INK_3,
         textDecoration: "underline", textUnderlineOffset: 3, textDecorationColor: HAIRLINE, cursor: "pointer"
       }
     }, "Change model in Settings"));
@@ -9616,13 +9625,13 @@ function SeasonFooter({ entry, latest, earlier, viewing, onView, canEdit, busy, 
     }, error),
 
     React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" } },
-      React.createElement("div", { style: { fontSize: 11, color: MUTED } },
+      React.createElement("div", { style: { fontSize: 11, color: INK_3} },
         entry.model ? `Written ${written} by ${aiModelLabel(entry.model)}` : `Written ${written}`,
         versions.length > 0 && React.createElement(React.Fragment, null, " \u00b7 ",
           React.createElement("button", {
             className: "waypoint-versions-toggle",
             onClick: () => setListing(v => !v),
-            style: { ...quietBtn, fontSize: 11, fontWeight: 400, color: MUTED, textDecoration: "underline", textUnderlineOffset: 3, cursor: "pointer" }
+            style: { ...quietBtn, fontSize: 11, fontWeight: 400, color: INK_3, textDecoration: "underline", textUnderlineOffset: 3, cursor: "pointer" }
           }, `Earlier versions (${versions.length})`))),
       canEdit && !choosing && React.createElement("button", {
         className: "waypoint-delete",
@@ -9656,7 +9665,7 @@ function SeasonFooter({ entry, latest, earlier, viewing, onView, canEdit, busy, 
           onClick: () => { setChoosing(false); onDelete(); },
           style: {
             border: `${PLAN_BORDER_W}px solid ${ACCENT}`, borderRadius: TILE_RADIUS, background: "transparent",
-            padding: "5px 12px", fontSize: 12, fontWeight: 600, fontFamily: "inherit", color: ACCENT, cursor: "pointer"
+            padding: "5px 12px", fontSize: 13, fontWeight: 600, fontFamily: "inherit", color: ACCENT, cursor: "pointer"
           }
         }, "Delete"),
         React.createElement("button", { onClick: () => setChoosing(false), style: { ...quietBtn, color: MUTED } }, "Cancel")))
@@ -9798,7 +9807,7 @@ function SeasonsPanel({
 
   const quiet = { fontSize: 12, lineHeight: 1.55, color: INK_2 };
   const linkBtn = {
-    background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 12, fontWeight: 600,
+    background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 13, fontWeight: 600,
     color: ACCENT, textDecoration: "underline", textDecorationColor: ACCENT_LINE, textUnderlineOffset: 3, cursor: "pointer"
   };
   const field = {
@@ -9843,9 +9852,9 @@ function SeasonsPanel({
           }, busyId ? "Dropping\u2026" : st && !st.complete ? "Sneak peek" : "Drop pin")),
         choice === "custom" && React.createElement("div", { style: { display: "flex", gap: 6, alignItems: "center" } },
           React.createElement("input", { type: "date", "aria-label": "Start date", value: customStart, max: todayStr, onChange: e => setCustomStart(e.target.value), style: { ...field, flex: 1, minWidth: 0 } }),
-          React.createElement("span", { style: { fontSize: 12, color: MUTED } }, "to"),
+          React.createElement("span", { style: { fontSize: 12, color: INK_3} }, "to"),
           React.createElement("input", { type: "date", "aria-label": "End date", value: customEnd, min: customStart || undefined, onChange: e => setCustomEnd(e.target.value), style: { ...field, flex: 1, minWidth: 0 } })),
-        span && st && React.createElement("div", { style: { fontSize: 11, color: MUTED, padding: "0 2px" } },
+        span && st && React.createElement("div", { style: { fontSize: 11, color: INK_3, padding: "0 2px" } },
           `${fmtSpanDates(span)} \u00b7 ${st.events} ${st.events === 1 ? "activity" : "activities"} \u00b7 ${st.reflections} ${st.reflections === 1 ? "reflection" : "reflections"}`),
         span && st && st.weeks < st.totalWeeks && st.enough && note(`Activities planned in ${st.weeks} of ${st.totalWeeks} weeks.`, "cov"),
         span && st && st.bunched && note("Most of your activity is in one week.", "bunch"),
@@ -9871,7 +9880,7 @@ function SeasonsPanel({
             it.text))),
         error && span && error.id === span.id && note(error.message, "err")),
 
-      saved.length === 0 && React.createElement("div", { style: { fontSize: 13, lineHeight: 1.6, color: MUTED, padding: "2px 2px 8px" } },
+      saved.length === 0 && React.createElement("div", { style: { fontSize: 13, lineHeight: 1.6, color: INK_3, padding: "2px 2px 8px" } },
         "Your Waypoints will appear here, newest first."),
       saved.length > 0 && React.createElement("div", { className: "waypoint-trail", style: { position: "relative", paddingLeft: 26 } },
         // The trail itself, dotted like the icon's.
@@ -9907,7 +9916,7 @@ function SeasonsPanel({
             // The date leads; the title is the quieter line under it.
             React.createElement("div", { style: { fontSize: 14, fontWeight: 600, lineHeight: 1.35, color: peek ? INK_3 : INK } },
               fmtSpanDates(w),
-              React.createElement("span", { style: { fontSize: 11, fontWeight: 400, color: MUTED } }, ` \u00b7 ${spanLengthLabel(w)}`)),
+              React.createElement("span", { style: { fontSize: 11, fontWeight: 400, color: INK_3} }, ` \u00b7 ${spanLengthLabel(w)}`)),
             React.createElement("div", { style: { fontSize: 13, lineHeight: 1.45, marginTop: 2, color: INK_3 } }, waypointTitle(w))));
         }))
     )
@@ -10062,13 +10071,9 @@ function IdeasPanel({
   const tendBench = isTend(pillar.id);
   const overFull = tendBench && ideas.length > TEND_SOFT_CAP;
   return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(PanelHeader, {
-      eyebrow: "Ideas",
-      readOnly: !canEdit,
-      title: pillar.label,
+      // The panel's name is the title; the picker below says which pillar.
+      title: "Ideas",
       picker: picker,
-      subtitle: !canEdit ? "Viewing " + viewerName.split(" · ")[0] + "'s ideas"
-        : tendBench ? "Drop one on a day to quiet it"
-        : "Drag an idea onto the planner",
       onClose: onClose
     }), canEdit && overFull && /*#__PURE__*/React.createElement("div", {
       style: {
@@ -10316,7 +10321,7 @@ function IdeasPanel({
     }, suggestNote && /*#__PURE__*/React.createElement("div", {
       style: {
         fontSize: 11,
-        color: MUTED,
+        color: INK_3,
         textAlign: "center"
       }
     }, suggestNote), /*#__PURE__*/React.createElement("button", {
@@ -10558,9 +10563,10 @@ function ReflectionsPanel({
     return li.catId === focusCat.id;
   });
   return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(PanelHeader, {
-      eyebrow: `Reflections \u00b7 ${weekLabelText}`,
-      readOnly: !canEdit,
-      title: focusCat ? focusCat.label : "This week",
+      // The panel's name is the title, the week a gray label under it, and
+      // the picker says which pillar, if any.
+      title: "Reflections",
+      label: weekLabelText,
       picker: picker,
       onClose: onClose
     }), /*#__PURE__*/React.createElement("div", {
@@ -11263,10 +11269,10 @@ function EventDialog({ dlg, cats, onSave, actions }) {
     flexDirection: "column",
     gap: 4,
     fontSize: 10,
-    color: MUTED,
+    color: INK_3,
     fontWeight: 600,
     textTransform: "uppercase",
-    letterSpacing: "0.06em"
+    letterSpacing: "0.1em"
   };
   const touchInputStyle = {
     border: `1px solid ${HAIRLINE}`,
@@ -11426,10 +11432,11 @@ function EventDialog({ dlg, cats, onSave, actions }) {
       minHeight: 28
     }
   }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 16,
-      fontWeight: 700,
-      color: INK
+    style: { fontFamily: "'Fraunces',Georgia,serif",
+      fontSize: 22,
+      fontWeight: 600,
+      color: INK,
+      lineHeight: 1.15
     }
   }, editingItem?.isNew ? "New event" : "Edit event"), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -11466,9 +11473,9 @@ function EventDialog({ dlg, cats, onSave, actions }) {
   }), doneButton), /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 10,
-      letterSpacing: "0.08em",
+      letterSpacing: "0.1em",
       textTransform: "uppercase",
-      color: MUTED,
+      color: INK_3,
       fontWeight: 600
     }
   }, "Pillars"), /*#__PURE__*/React.createElement("div", {
@@ -11505,9 +11512,9 @@ function EventDialog({ dlg, cats, onSave, actions }) {
   }, /*#__PURE__*/React.createElement("span", {
     style: {
       fontSize: 10,
-      letterSpacing: "0.08em",
+      letterSpacing: "0.1em",
       textTransform: "uppercase",
-      color: MUTED,
+      color: INK_3,
       fontWeight: 600
     }
   }, "Day and time"), /*#__PURE__*/React.createElement("button", {
@@ -11552,10 +11559,10 @@ function EventDialog({ dlg, cats, onSave, actions }) {
       flexDirection: "column",
       gap: 4,
       fontSize: 10,
-      color: MUTED,
+      color: INK_3,
       fontWeight: 600,
       textTransform: "uppercase",
-      letterSpacing: "0.06em"
+      letterSpacing: "0.1em"
     }
   }, "Day", /*#__PURE__*/React.createElement("input", {
     type: "date",
@@ -11581,10 +11588,10 @@ function EventDialog({ dlg, cats, onSave, actions }) {
       flexDirection: "column",
       gap: 4,
       fontSize: 10,
-      color: MUTED,
+      color: INK_3,
       fontWeight: 600,
       textTransform: "uppercase",
-      letterSpacing: "0.06em",
+      letterSpacing: "0.1em",
       flex: 1
     }
   }, "Start", /*#__PURE__*/React.createElement(TimeField, {
@@ -11609,10 +11616,10 @@ function EventDialog({ dlg, cats, onSave, actions }) {
       flexDirection: "column",
       gap: 4,
       fontSize: 10,
-      color: MUTED,
+      color: INK_3,
       fontWeight: 600,
       textTransform: "uppercase",
-      letterSpacing: "0.06em",
+      letterSpacing: "0.1em",
       flex: 1
     }
   }, "End", /*#__PURE__*/React.createElement(TimeField, {
@@ -11635,9 +11642,9 @@ function EventDialog({ dlg, cats, onSave, actions }) {
   }, /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 10,
-      letterSpacing: "0.08em",
+      letterSpacing: "0.1em",
       textTransform: "uppercase",
-      color: MUTED,
+      color: INK_3,
       fontWeight: 600
     }
   }, "Repeat"), /*#__PURE__*/React.createElement("select", {
@@ -11697,10 +11704,10 @@ function EventDialog({ dlg, cats, onSave, actions }) {
       alignItems: "center",
       gap: 8,
       fontSize: 10,
-      color: MUTED,
+      color: INK_3,
       fontWeight: 600,
       textTransform: "uppercase",
-      letterSpacing: "0.06em"
+      letterSpacing: "0.1em"
     }
   }, "Ends", /*#__PURE__*/React.createElement("input", {
     type: "date",
@@ -11863,13 +11870,13 @@ function AppDialogHost() {
   }, [d]);
   if (!d) return null;
   return React.createElement(Modal, { onClose: () => appDialog.close(false), maxWidth: 360, padding: "22px 22px 18px" },
-    React.createElement("div", { className: "app-dialog-title", style: { fontSize: 16, fontWeight: 700, color: INK, marginBottom: d.message ? 6 : 16 } }, d.title),
+    React.createElement("div", { className: "app-dialog-title", style: { fontFamily: "'Fraunces',Georgia,serif", fontSize: 22, fontWeight: 600, color: INK, marginBottom: d.message ? 6 : 16, lineHeight: 1.15 } }, d.title),
     d.message && React.createElement("div", { style: { fontSize: 13, color: INK_2, lineHeight: 1.5, marginBottom: 18 } }, d.message),
     React.createElement("div", { style: { display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 14 } },
       React.createElement("button", {
         className: "app-dialog-cancel",
         onClick: () => appDialog.close(false),
-        style: { background: "none", border: "none", cursor: "pointer", fontSize: 13, color: MUTED, fontFamily: "inherit", padding: "6px 2px" }
+        style: { background: "none", border: "none", cursor: "pointer", fontSize: 13, color: INK_3, fontFamily: "inherit", padding: "6px 2px" }
       }, "Cancel"),
       React.createElement("button", {
         className: "app-dialog-confirm",
@@ -11888,19 +11895,20 @@ function StartFreshDialog({ onClose, onConfirm }) {
     onClose: onClose
   }, /*#__PURE__*/React.createElement("div", {
     style: {
-      fontSize: 11,
-      letterSpacing: "0.12em",
+      fontSize: 10,
+      letterSpacing: "0.1em",
       textTransform: "uppercase",
-      color: MUTED,
+      color: INK_3,
       fontWeight: 600,
       marginBottom: 6
     }
   }, "Start fresh"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 16,
-      fontWeight: 700,
+    style: { fontFamily: "'Fraunces',Georgia,serif",
+      fontSize: 22,
+      fontWeight: 600,
       color: INK,
-      marginBottom: 4
+      marginBottom: 4,
+      lineHeight: 1.15
     }
   }, "This can't be undone"), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -11936,7 +11944,7 @@ function StartFreshDialog({ onClose, onConfirm }) {
       border: "none",
       cursor: "pointer",
       fontSize: 12,
-      color: MUTED,
+      color: INK_3,
       fontFamily: "inherit",
       padding: "4px 0"
     }
@@ -11952,19 +11960,20 @@ function RestoreDialog({ backup, onClose, onConfirm }) {
     onClose: busy ? () => {} : onClose
   }, /*#__PURE__*/React.createElement("div", {
     style: {
-      fontSize: 11,
-      letterSpacing: "0.12em",
+      fontSize: 10,
+      letterSpacing: "0.1em",
       textTransform: "uppercase",
-      color: MUTED,
+      color: INK_3,
       fontWeight: 600,
       marginBottom: 6
     }
   }, "Restore backup"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 16,
-      fontWeight: 700,
+    style: { fontFamily: "'Fraunces',Georgia,serif",
+      fontSize: 22,
+      fontWeight: 600,
       color: INK,
-      marginBottom: 4
+      marginBottom: 4,
+      lineHeight: 1.15
     }
   }, "Replace your plan with this backup?"), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -12001,7 +12010,7 @@ function RestoreDialog({ backup, onClose, onConfirm }) {
       border: "none",
       cursor: "pointer",
       fontSize: 12,
-      color: MUTED,
+      color: INK_3,
       fontFamily: "inherit",
       padding: "4px 0"
     }
@@ -12014,19 +12023,20 @@ function NamePromptDialog({ namePromptVal, setNamePromptVal, onClose, saveUserNa
     onClose: onClose, maxWidth: 360
   }, /*#__PURE__*/React.createElement("div", {
     style: {
-      fontSize: 11,
-      letterSpacing: "0.12em",
+      fontSize: 10,
+      letterSpacing: "0.1em",
       textTransform: "uppercase",
-      color: MUTED,
+      color: INK_3,
       fontWeight: 600,
       marginBottom: 6
     }
   }, "Settings"), /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 16,
-      fontWeight: 700,
+    style: { fontFamily: "'Fraunces',Georgia,serif",
+      fontSize: 22,
+      fontWeight: 600,
       color: INK,
-      marginBottom: 4
+      marginBottom: 4,
+      lineHeight: 1.15
     }
   }, "What's your name?"), /*#__PURE__*/React.createElement("div", {
     style: {
@@ -12100,11 +12110,9 @@ function PillarsPanel({
     .filter(s => !managedCats.some(c => c.label.toLowerCase() === s.label.toLowerCase()));
   return /*#__PURE__*/React.createElement(React.Fragment, null,
   /*#__PURE__*/React.createElement(PanelHeader, {
-  eyebrow: "My pillars",
-  // The count is the title. Pillars over 8 Pillars said the word twice; the
-  // eyebrow already names the panel, so the title's job is the one number
-  // nothing else in the app says out loud.
-  title: managedCats.length + " active",
+  // Just the name. The eyebrow and the "N active" count were dropped in
+  // v12.1.7: the list right below already shows how many there are.
+  title: "Pillars",
   subtitle: "Name each one, and say why if you like",
   onClose: () => { setCatTyping(false); setCatCustomInput(""); setSuggestionNames({}); setPillarEditId(null); closeSidebar(); }
   }),
@@ -12196,7 +12204,7 @@ function PillarsPanel({
     accentColor: cat.color,
     editTitle: "Click to rename",
     onCommit: label => saveCats(pillarOps.rename(cats, cat.id, label)),
-    textStyle: { fontSize: 13, color: INK, fontWeight: 500 }
+    textStyle: { fontSize: 11, color: INK, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.07em" }
   }),
   // The door to the why and the number, on the name row rather than on a
   // line of its own. A pillar nobody has answered for is then a single
@@ -12345,7 +12353,7 @@ function PillarsPanel({
         cursor: "pointer",
         fontFamily: "inherit",
         fontSize: 11,
-        color: MUTED,
+        color: INK_3,
         textDecoration: "underline"
       }
     }, `Remove ${cat.label}`)
@@ -12635,8 +12643,7 @@ function SettingsPanel({ userName, openNamePrompt, downloadBackup, readRestoreFi
     : c.status === "error" ? "Not synced, retrying"
     : c.pending() ? "Saving…" : null;
   return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(PanelHeader, {
-    eyebrow: "Settings",
-    title: userName || "Your planner",
+    title: "Settings",
     subtitle: c.user ? (c.user.email || "Signed in") : null,
     onClose: onClose
   }), /*#__PURE__*/React.createElement("div", {
@@ -12796,7 +12803,7 @@ function SidebarRail({
       boxShadow: `0 0 0 2px ${PAPER}`
     }
   }))), isOwnView && /*#__PURE__*/React.createElement(RailButton, {
-    title: "My pillars",
+    title: "Pillars",
     active: sidebarOpen && sidebarTab === 'pillars',
     onToggle: () => sidebarOpen && sidebarTab === 'pillars' ? closeSidebar() : openPillarsSidebar()
   },
@@ -13063,7 +13070,7 @@ function WeekNav({ offset, setOffset, dates }) {
       top: "50%",
       transform: "translateY(-50%)",
       whiteSpace: "nowrap",
-      fontSize: 12,
+      fontSize: 13,
       padding: "5px 14px",
       letterSpacing: "0.06em",
       color: ACCENT,
@@ -13103,10 +13110,11 @@ function SeriesScopeDialog({ seriesScope, setSeriesScope, resolveSeriesScope }) 
       fontFamily: "'DM Sans',sans-serif"
     }
   }, /*#__PURE__*/React.createElement("div", {
-    style: {
-      fontSize: 16,
-      fontWeight: 700,
-      color: INK
+    style: { fontFamily: "'Fraunces',Georgia,serif",
+      fontSize: 22,
+      fontWeight: 600,
+      color: INK,
+      lineHeight: 1.15
     }
   }, SERIES_SCOPE_TITLE[seriesScope.kind] || SERIES_SCOPE_TITLE.edit),
   // The labels carry the whole explanation, so there's nothing left for a
@@ -13687,7 +13695,7 @@ function PillarWeekGrid({
       cursor: "pointer",
       fontSize: 13,
       letterSpacing: "0.04em",
-      color: MUTED,
+      color: INK_3,
       fontFamily: "inherit",
       padding: "2px 0",
       fontWeight: 500
@@ -14032,7 +14040,7 @@ function PhoneHeader({ dates, dayIdx, offset, todayStr, isOwnView, onWeek, onTod
       // between the arrows that change it. In Schedule the day is the heading
       // and the week is a small label above it.
       viewMode === "calendar" ? React.createElement("span", {
-        style: { fontSize: 12, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: INK_3, minWidth: 0 }
+        style: { fontSize: 10, fontWeight: 600, letterSpacing: "0.1em", textTransform: "uppercase", color: INK_3, minWidth: 0 }
       }, weekLabelShort(dates)) : React.createElement("h1", {
         style: { margin: 0, minWidth: 0, fontFamily: "'Fraunces',Georgia,serif", fontSize: 22, fontWeight: 600, lineHeight: 1.1, color: INK, whiteSpace: "nowrap" }
       }, `${MONTHS[dates[0].getMonth()]} ${dates[0].getDate()}\u2013${dates[0].getMonth() === dates[6].getMonth() ? "" : MONTHS[dates[6].getMonth()].slice(0, 3) + " "}${dates[6].getDate()}`),
@@ -14152,7 +14160,7 @@ function PhoneMoreSheet({ onClose, isOwnView, openIdeas, openSeasons, openPillar
     React.createElement("div", { style: { borderBottom: `1px solid ${HAIRLINE}` } }),
     placeRow("ideas", "Ideas", openIdeas),
     isOwnView && placeRow("seasons", "Waypoints", openSeasons),
-    isOwnView && placeRow("pillars", "My pillars", openPillars),
+    isOwnView && placeRow("pillars", "Pillars", openPillars),
     placeRow("settings", "Settings", openSettings),
     React.createElement("div", { style: { textAlign: "center", padding: "12px 0 2px" } },
       React.createElement("span", { style: { fontSize: 10, color: FAINT, letterSpacing: "0.08em", fontWeight: 500 } }, version),
@@ -14170,7 +14178,7 @@ function stripLinks(text) {
 function PhonePillars({ dates, todayStr, cats, pillarId, setPillarId, getItemsForDay, getGoal, daysDone, daysPlanned,
   isOwnView, openEditById, toggleDoneById, openCreate, daySwipe }) {
   const cat = cats.find(c => c.id === pillarId) || cats[0];
-  if (!cat) return React.createElement("div", { style: { padding: 28, color: INK_2, fontSize: 14 } }, "No pillars yet. Add some under More \u2192 My pillars.");
+  if (!cat) return React.createElement("div", { style: { padding: 28, color: INK_2, fontSize: 14 } }, "No pillars yet. Add some under More \u2192 Pillars.");
   const deep = catDeep(cat);
   const goal = getGoal(cat.id);
   const done = daysDone(cat.id);
@@ -15618,7 +15626,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v12.1.6";
+  const APP_VERSION = "v12.1.9";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
