@@ -351,6 +351,8 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
        over the date in words. Its calendar button is stretched across the
        whole field, so a click or tap anywhere on it is a click on that button
        and the browser opens its own picker, with no script involved. */
+    .settings-row:not(:disabled):hover { background: #FAF4E8; }
+    .settings-name-input::placeholder { color: #A79C88; }
     .ilm-date-hit { color: transparent; background: transparent; cursor: pointer; }
     .ilm-date-hit::-webkit-datetime-edit { display: none; }
     .ilm-date-hit::-webkit-calendar-picker-indicator {
@@ -12230,56 +12232,136 @@ function SettingsGear({ size = 17 }) {
     d: "M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1A1.6 1.6 0 0 0 9 19.4a1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.6 1.6 0 0 0 4.6 9a1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"
   }));
 }
-function SettingsSection({ label, children }) {
-  return /*#__PURE__*/React.createElement("div", {
-    style: { padding: "14px 14px 4px" }
-  }, /*#__PURE__*/React.createElement("div", {
-    style: { fontSize: 10, fontWeight: 600, letterSpacing: "0.1em", textTransform: "uppercase", color: INK_3, margin: "0 2px 6px" }
-  }, label), /*#__PURE__*/React.createElement("div", {
-    style: { display: "flex", flexDirection: "column", gap: 6 }
-  }, children));
+// Settings rows follow the activity dialog: an icon, the setting in words,
+// and either an orange action on the right or a chevron that opens the
+// choices in place. No boxes, no section labels: the icons tell the rows
+// apart. Rows are at least 46px tall, so a finger works as well as a mouse.
+const SETTINGS_ICONS = {
+  person: "M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM4 20c1.6-3.8 4.8-5 8-5s6.4 1.2 8 5",
+  ai: "M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9zM18.5 16.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z",
+  backup: "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14",
+  account: "M12 8.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7zM15.5 9v4.5a2.5 2.5 0 0 0 5 0V12a8.5 8.5 0 1 0-3.3 6.7"
+};
+// The Pillars rail icon, small: three squared bars of uneven height.
+function SettingsPillarsIcon({ size = 16, color = INK_3 }) {
+  return React.createElement("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: color, "aria-hidden": "true", style: { flexShrink: 0 } },
+    React.createElement("rect", { x: "3", y: "9", width: "4.5", height: "12" }),
+    React.createElement("rect", { x: "9.75", y: "4", width: "4.5", height: "17" }),
+    React.createElement("rect", { x: "16.5", y: "13", width: "4.5", height: "8" }));
 }
-// One row: what it is on top, its current state underneath, and a chevron
-// when it opens something. Rows are at least 48px tall, so they work the same
-// with a finger as with a mouse.
-function SettingsRow({ label, detail, onClick, danger, chevron = true, detailTone }) {
-  return /*#__PURE__*/React.createElement("button", {
-    onClick: onClick,
+const SETTINGS_ROW = {
+  display: "flex", alignItems: "center", gap: 12, minHeight: 46, boxSizing: "border-box",
+  borderBottom: `1px solid ${HAIRLINE}`, padding: "0 2px", fontSize: 13, color: INK
+};
+const SETTINGS_ACTION = {
+  border: "none", background: "none", padding: "6px 0", fontFamily: "inherit",
+  fontSize: 13, fontWeight: 600, color: ACCENT, cursor: "pointer", flexShrink: 0
+};
+const SETTINGS_CHECK = React.createElement("svg", {
+  width: "14", height: "14", viewBox: "0 0 24 24", fill: "none", stroke: ACCENT, strokeWidth: "2.5",
+  strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true"
+}, React.createElement("path", { d: "M5 12.5l4.5 4.5L19 7.5" }));
+// A row that opens: icon, name, its current value in gray, and a chevron.
+function SettingsOpenRow({ icon, label, value, open, onToggle, disabled, className }) {
+  const h = React.createElement;
+  return h("button", {
+    type: "button", className: "settings-row" + (className ? " " + className : ""),
+    "aria-expanded": open, disabled, onClick: onToggle,
+    style: { ...SETTINGS_ROW, width: "100%", border: "none", borderBottom: `1px solid ${HAIRLINE}`, background: "none", textAlign: "left", fontFamily: "inherit", cursor: disabled ? "default" : "pointer" }
+  }, h("span", { style: { display: "flex", flexShrink: 0 } }, icon),
+    h("span", { style: { flex: 1, whiteSpace: "nowrap" } }, label), value,
+    h("span", { style: { display: "flex", flexShrink: 0 } },
+      h(DialogIcon, { d: open ? DIALOG_ICONS.up : DIALOG_ICONS.down, size: 14, color: FAINT, weight: 2 })));
+}
+// The choices under an open row, indented to line up with the row's words.
+function SettingsChoices({ label, children }) {
+  return React.createElement("div", {
+    role: "radiogroup", "aria-label": label,
+    style: { display: "flex", flexDirection: "column", padding: "6px 0 8px 30px", borderBottom: `1px solid ${HAIRLINE}` }
+  }, children);
+}
+function SettingsChoice({ on, onPick, disabled, children, className }) {
+  return React.createElement("button", {
+    type: "button", role: "radio", "aria-checked": on, disabled, onClick: onPick,
+    className: "settings-row" + (className ? " " + className : ""),
     style: {
-      width: "100%", minHeight: 48, display: "flex", alignItems: "center", gap: 10,
-      padding: "8px 12px", background: SURFACE, border: `1px solid ${HAIRLINE}`,
-      borderRadius: 4, cursor: "pointer", fontFamily: "inherit", textAlign: "left"
+      display: "flex", alignItems: "center", gap: 10, minHeight: 44, border: "none", background: "none",
+      padding: "0 4px", borderRadius: TILE_RADIUS, textAlign: "left", fontFamily: "inherit",
+      cursor: disabled ? "default" : "pointer"
     }
-  }, /*#__PURE__*/React.createElement("span", {
-    style: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }
-  }, /*#__PURE__*/React.createElement("span", {
-    style: { fontSize: 13, fontWeight: 600, color: danger ? DANGER : INK }
-  }, label), detail && /*#__PURE__*/React.createElement("span", {
-    style: { fontSize: 12, color: detailTone || INK_3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }
-  }, detail)), chevron && /*#__PURE__*/React.createElement("svg", {
-    width: "14", height: "14", viewBox: "0 0 24 24", fill: "none", stroke: MUTED,
-    strokeWidth: "2", strokeLinecap: "round", strokeLinejoin: "round", style: { flexShrink: 0 }, "aria-hidden": "true"
-  }, /*#__PURE__*/React.createElement("path", { d: "M9 6l6 6-6 6" })));
+  }, React.createElement("span", { style: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 5 } }, children),
+    React.createElement("span", { style: { width: 16, display: "flex", justifyContent: "center", flexShrink: 0 } }, on && SETTINGS_CHECK));
 }
-// The model every AI feature uses. The menu offers the two models on offer,
-// each with a few words on why you'd pick it, and "Check for updates", which
-// refreshes that pair from Google's list. Checking never changes which model
-// you use: a new one is offered in the menu, and you pick it if you want it.
-// After you pick, one tiny request checks the model answers; the row only
-// says anything if it doesn't.
-const CHECK_MODEL_OPTION = "__check__";
 
-function SettingsModelRow() {
+// Your name, typed straight into the row. Saved when you leave the field or
+// press Enter; a blank name puts the old one back.
+function SettingsNameRow({ userName, onSaveName }) {
+  const h = React.createElement;
+  const [val, setVal] = useState(userName || "");
+  useEffect(() => { setVal(userName || ""); }, [userName]);
+  function commit() {
+    const n = val.trim();
+    if (!n) { setVal(userName || ""); return; }
+    if (n !== userName) onSaveName(n);
+    setVal(n);
+  }
+  return h("label", { style: { ...SETTINGS_ROW, cursor: "text" } },
+    h(DialogIcon, { d: SETTINGS_ICONS.person }),
+    h("input", {
+      className: "settings-name-input", "aria-label": "Your name", placeholder: "Add your name",
+      value: val, onChange: e => setVal(e.target.value), onBlur: commit,
+      onKeyDown: e => {
+        if (e.key === "Enter") e.target.blur();
+        if (e.key === "Escape") { setVal(userName || ""); e.stopPropagation(); }
+      },
+      style: { flex: 1, minWidth: 0, border: "none", background: "none", outline: "none", padding: 0, fontFamily: "inherit", fontSize: 13, color: INK }
+    }));
+}
+
+// Palette. The closed row shows a few of the palette's own colours and
+// its name; open, each palette shows all twelve, so choosing is by eye.
+function SettingsPaletteRow({ paletteId, choosePalette, canEdit, open, onToggle }) {
+  const h = React.createElement;
+  const cur = PALETTES.find(p => p.id === paletteId) || PALETTES[0];
+  return h(React.Fragment, null,
+    h(SettingsOpenRow, {
+      className: "settings-palette-row",
+      icon: h(SettingsPillarsIcon, null), label: "Palette", open, onToggle,
+      value: [
+        h("span", { key: "s", "aria-hidden": "true", style: { display: "flex", gap: 2, flexShrink: 0 } },
+          cur.colors.slice(0, 5).map((c, i) => h("span", { key: i, style: { width: 7, height: 14, borderRadius: 2, background: c.color } }))),
+        h("span", { key: "n", style: { color: INK_3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 } }, cur.name)
+      ]
+    }),
+    open && h(SettingsChoices, { label: "Palette" }, PALETTES.map(p => {
+      const on = p.id === paletteId;
+      return h(SettingsChoice, { key: p.id, on, disabled: !canEdit, onPick: () => choosePalette(p.id), className: "settings-palette" },
+        h("span", { style: { fontSize: 13, fontWeight: on ? 600 : 400, color: INK } }, p.name),
+        h("span", { "aria-hidden": "true", style: { display: "grid", gridTemplateColumns: "repeat(12, minmax(0, 1fr))", gap: 2 } },
+          p.colors.map((c, i) => h("span", { key: i, style: { height: 8, borderRadius: 2, background: c.color } }))));
+    })));
+}
+
+// The model every AI feature uses. Open, the row lists the models on offer
+// with a few words on each, and "Check for newer models", which refreshes
+// the pair from Google's list. Checking never changes which model you use:
+// a new one is offered in the list, and you pick it if you want it. After
+// you pick, one tiny request checks the model answers; the row only says
+// anything if it doesn't.
+function SettingsModelRow({ open, onToggle }) {
+  const h = React.createElement;
   useAIModel();
   const list = aiModelList();
   const model = currentAIModel();
-  const listed = model === AI_FLASH_OPTION.id || list.some(m => m.id === model);
   const [problem, setProblem] = useState(null);
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState(null); // { kind, text, details? }
   const stopRef = useRef(null);
   const nameOf = id => id === AI_FLASH_OPTION.id ? AI_FLASH_OPTION.label : aiModelLabel(id);
-  const named = id => aiModelTag(id) ? `${nameOf(id)} \u00b7 ${aiModelTag(id)}` : nameOf(id);
+  const options = [...list.map(m => m.id), AI_FLASH_OPTION.id];
+  // A model you picked before a check replaced the pair stays listed, so the
+  // list can show it, until you pick something else.
+  if (!options.includes(model)) options.push(model);
 
   function test(m) {
     setProblem(null);
@@ -12299,7 +12381,7 @@ function SettingsModelRow() {
   async function checkForUpdates() {
     setProblem(null);
     setResult(null);
-    if (!cloud.user) { setResult({ kind: "failed", text: "Sign in to check for updates." }); return; }
+    if (!cloud.user) { setResult({ kind: "failed", text: "Sign in to check for newer models." }); return; }
     setChecking(true);
     const ctrl = new AbortController();
     stopRef.current = ctrl;
@@ -12312,7 +12394,7 @@ function SettingsModelRow() {
         const fresh = r.list.filter(m => m.id !== r.using);
         setResult({
           kind: "updated",
-          text: `Updated the menu: ${aiModelLabel(best.id)} (${best.tag.toLowerCase()}) and ${aiModelLabel(backup.id)} (${backup.tag.toLowerCase()}).` +
+          text: `Updated the list: ${aiModelLabel(best.id)} (${best.tag.toLowerCase()}) and ${aiModelLabel(backup.id)} (${backup.tag.toLowerCase()}).` +
             (fresh.length && r.list.every(m => m.id !== r.using)
               ? ` You're still using ${aiModelLabel(r.using)}; pick one above to switch.`
               : fresh.length ? ` You're still using ${aiModelLabel(r.using)}.` : "")
@@ -12326,159 +12408,108 @@ function SettingsModelRow() {
     }
   }
 
-  const quiet = { fontSize: 12, lineHeight: 1.5, color: INK_2, padding: "0 2px" };
+  const quiet = { fontSize: 12, lineHeight: 1.5, color: INK_2, padding: "8px 2px 0" };
   const linkBtn = { background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 12, color: INK_3, textDecoration: "underline", textUnderlineOffset: 2, cursor: "pointer" };
-  return React.createElement(React.Fragment, null,
-    React.createElement("label", {
+  return h(React.Fragment, null,
+    h(SettingsOpenRow, {
       className: "settings-model",
-      style: {
-        position: "relative", width: "100%", minHeight: 48, boxSizing: "border-box",
-        display: "flex", alignItems: "center", gap: 10, padding: "8px 12px",
-        background: TILE_PLAN_FILL, border: `1px solid ${HAIRLINE}`, borderRadius: TILE_RADIUS, cursor: "pointer"
-      }
-    },
-      React.createElement("span", { style: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 } },
-        React.createElement("span", { style: { fontSize: 13, fontWeight: 600, color: INK } }, "AI model"),
-        React.createElement("span", {
-          className: "settings-model-name",
-          style: { fontSize: 12, color: INK_3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }
-        }, checking ? "Checking for updates\u2026" : named(model))),
-      React.createElement("svg", {
-        width: "14", height: "14", viewBox: "0 0 24 24", fill: "none", stroke: MUTED, strokeWidth: "2",
-        strokeLinecap: "round", strokeLinejoin: "round", style: { flexShrink: 0 }, "aria-hidden": "true"
-      }, React.createElement("path", { d: "M6 9l6 6 6-6" })),
-      // The native menu, stretched invisibly over the whole row: one tap
-      // anywhere opens the phone's or browser's own picker. "Check for
-      // updates" is an action; the menu goes back to the model in use after.
-      React.createElement("select", {
-        className: "settings-model-select",
-        "aria-label": "AI model",
-        value: model,
-        disabled: checking,
-        onChange: e => {
-          const v = e.target.value;
-          if (v === CHECK_MODEL_OPTION) checkForUpdates();
-          else use(v);
-        },
-        style: { position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0, cursor: "pointer", fontSize: 16 }
-      },
-        list.map(m => React.createElement("option", { key: m.id, value: m.id }, named(m.id))),
-        React.createElement("option", { key: AI_FLASH_OPTION.id, value: AI_FLASH_OPTION.id }, named(AI_FLASH_OPTION.id)),
-        // A model you picked before a check replaced the pair stays here, so
-        // the menu can show it, until you pick something else.
-        !listed && React.createElement("option", { key: model, value: model }, aiModelLabel(model)),
-        React.createElement("option", { value: CHECK_MODEL_OPTION }, "Check for updates\u2026"))
-    ),
-    problem && React.createElement("div", { className: "settings-model-problem", style: quiet }, problem),
-    checking && React.createElement("div", { className: "settings-model-checking", style: quiet },
-      "Reading Google\u2019s model list. This can take up to a minute. ",
-      React.createElement("button", {
-        className: "settings-model-stop",
-        onClick: () => { if (stopRef.current) stopRef.current.abort(); },
-        style: linkBtn
-      }, "Stop")),
-    result && React.createElement("div", {
+      icon: h(DialogIcon, { d: SETTINGS_ICONS.ai }), label: "AI model", open, onToggle,
+      value: h("span", {
+        className: "settings-model-name",
+        style: { color: INK_3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }
+      }, checking ? "Checking…" : nameOf(model))
+    }),
+    open && h(SettingsChoices, { label: "AI model" },
+      options.map(id => {
+        const on = id === model;
+        return h(SettingsChoice, { key: id, on, disabled: checking, onPick: () => use(id), className: "settings-model-option" },
+          h("span", { style: { display: "flex", alignItems: "baseline", gap: 8, minWidth: 0 } },
+            h("span", { style: { fontSize: 13, fontWeight: on ? 600 : 400, color: INK, whiteSpace: "nowrap" } }, nameOf(id)),
+            aiModelTag(id) && h("span", { style: { fontSize: 11, color: INK_3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, aiModelTag(id))));
+      }),
+      !checking && h("button", {
+        type: "button", className: "settings-model-check", onClick: checkForUpdates,
+        style: { ...SETTINGS_ACTION, alignSelf: "flex-start", padding: "8px 4px 4px" }
+      }, "Check for newer models"),
+      checking && h("div", { className: "settings-model-checking", style: quiet },
+        "Reading Google’s model list. This can take up to a minute. ",
+        h("button", {
+          type: "button", className: "settings-model-stop",
+          onClick: () => { if (stopRef.current) stopRef.current.abort(); },
+          style: linkBtn
+        }, "Stop"))),
+    problem && h("div", { className: "settings-model-problem", style: quiet }, problem),
+    result && h("div", {
       className: "settings-model-result",
-      style: { background: WASH, borderRadius: TILE_RADIUS, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 6 }
+      style: { marginTop: 8, background: WASH, borderRadius: TILE_RADIUS, padding: "10px 12px", display: "flex", flexDirection: "column", gap: 6 }
     },
-      React.createElement("div", { style: { fontSize: 12, lineHeight: 1.55, color: INK_2 } }, result.text),
-      result.details && React.createElement("details", { className: "settings-model-details", style: { fontSize: 11, lineHeight: 1.5, color: INK_3 } },
-        React.createElement("summary", { style: { cursor: "pointer" } }, "Details"),
-        React.createElement("div", { style: { marginTop: 4, userSelect: "text", wordBreak: "break-word" } }, result.details)),
-      React.createElement("button", { onClick: () => setResult(null), style: { ...linkBtn, alignSelf: "flex-start" } }, "OK"))
+      h("div", { style: { fontSize: 12, lineHeight: 1.55, color: INK_2 } }, result.text),
+      result.details && h("details", { className: "settings-model-details", style: { fontSize: 11, lineHeight: 1.5, color: INK_3 } },
+        h("summary", { style: { cursor: "pointer" } }, "Details"),
+        h("div", { style: { marginTop: 4, userSelect: "text", wordBreak: "break-word" } }, result.details)),
+      h("button", { type: "button", onClick: () => setResult(null), style: { ...linkBtn, alignSelf: "flex-start" } }, "OK"))
   );
 }
 
-// Settings > Look. Each palette is shown as itself — a strip of its colours
-// in claim order — so choosing is by eye, not by name. One tap applies it.
-function SettingsPaletteRow({ paletteId, choosePalette, canEdit }) {
-  return React.createElement("div", {
-    role: "radiogroup", "aria-label": "Pillar colors",
-    style: { display: "flex", flexDirection: "column", gap: 6 }
-  }, PALETTES.map(p => {
-    const on = p.id === paletteId;
-    return React.createElement("button", {
-      key: p.id, role: "radio", "aria-checked": on, disabled: !canEdit,
-      onClick: () => choosePalette(p.id),
-      style: {
-        width: "100%", display: "flex", flexDirection: "column", gap: 7,
-        padding: "9px 12px 10px", background: SURFACE, textAlign: "left",
-        border: `${on ? 1.5 : 1}px solid ${on ? INK_2 : HAIRLINE}`, borderRadius: 4,
-        cursor: canEdit ? "pointer" : "default", fontFamily: "inherit"
-      }
-    }, React.createElement("span", { style: { display: "flex", alignItems: "baseline", gap: 8 } },
-      React.createElement("span", { style: { fontSize: 13, fontWeight: 600, color: INK } }, p.name),
-      React.createElement("span", { style: { fontSize: 12, color: INK_3, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, p.note),
-      on && React.createElement("svg", {
-        width: "14", height: "14", viewBox: "0 0 24 24", fill: "none", stroke: INK_2, strokeWidth: "2.5",
-        strokeLinecap: "round", strokeLinejoin: "round", style: { flexShrink: 0, alignSelf: "center" }, "aria-hidden": "true"
-      }, React.createElement("path", { d: "M5 12.5l4.5 4.5L19 7.5" }))),
-    React.createElement("span", {
-      style: { display: "grid", gridTemplateColumns: "repeat(12, 1fr)", gap: 3 }, "aria-hidden": "true"
-    }, p.colors.map((c, i) => React.createElement("span", {
-      key: i, style: { height: 16, borderRadius: 3, background: c.color }
-    }))));
-  }));
-}
-function SettingsPanel({ userName, openNamePrompt, downloadBackup, readRestoreFile, setShowStartFreshConfirm, onClose, paletteId, choosePalette, canEdit }) {
+function SettingsPanel({ userName, onSaveName, downloadBackup, readRestoreFile, setShowStartFreshConfirm, onClose, paletteId, choosePalette, canEdit }) {
+  const h = React.createElement;
   const c = useCloud();
   const restoreInput = useRef(null);
-  // Silent when all is well; a few words only when changes aren't syncing.
-  const syncNote = !c.user ? "Preview, not synced" : null;
-  const syncDetail = c.syncing ? "Syncing…"
+  const [openRow, setOpenRow] = useState(null);
+  const toggle = key => () => setOpenRow(o => o === key ? null : key);
+  // The quiet line at the foot: how syncing is going, in a word or two.
+  const syncText = !c.user ? ""
+    : c.syncing ? "Syncing…"
     : c.status === "offline" ? "Offline, will sync later"
     : c.status === "error" ? "Not synced, retrying"
-    : c.pending() ? "Saving…" : null;
-  return /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement(PanelHeader, {
-    title: "Settings",
-    subtitle: c.user ? (c.user.email || "Signed in") : null,
-    onClose: onClose
-  }), /*#__PURE__*/React.createElement("div", {
-    style: { flex: 1, overflowY: "auto", paddingBottom: 16 }
-  }, /*#__PURE__*/React.createElement(SettingsSection, { label: "You" },
-    /*#__PURE__*/React.createElement(SettingsRow, {
-      label: "Your name",
-      detail: userName || "Add your name",
-      detailTone: userName ? INK_3 : ACCENT,
-      onClick: openNamePrompt
-    })), /*#__PURE__*/React.createElement(SettingsSection, { label: "Pillar colors" },
-    /*#__PURE__*/React.createElement(SettingsPaletteRow, { paletteId, choosePalette, canEdit })),
-    /*#__PURE__*/React.createElement(SettingsSection, { label: "Your plan" },
-    /*#__PURE__*/React.createElement(SettingsRow, {
-      label: "Download backup",
-      onClick: downloadBackup
-    }), /*#__PURE__*/React.createElement(SettingsRow, {
-      label: "Restore backup",
-      onClick: () => restoreInput.current && restoreInput.current.click()
-    }), /*#__PURE__*/React.createElement("input", {
-      ref: restoreInput,
-      type: "file",
-      accept: ".json,application/json",
-      style: { display: "none" },
-      onChange: e => {
-        const f = e.target.files?.[0];
-        if (f) readRestoreFile(f);
-        e.target.value = "";
-      }
-    }), /*#__PURE__*/React.createElement(SettingsRow, {
-      label: "Start fresh",
-      danger: true,
-      onClick: () => setShowStartFreshConfirm(true)
-    })), /*#__PURE__*/React.createElement(SettingsSection, { label: "AI" },
-    /*#__PURE__*/React.createElement(SettingsModelRow, null)), /*#__PURE__*/React.createElement(SettingsSection, { label: "Account" },
-    syncNote && /*#__PURE__*/React.createElement("div", {
-      className: "settings-sync-note",
-      style: { fontSize: 12, color: INK_2, padding: "2px 2px 4px" }
-    }, syncNote), c.user && /*#__PURE__*/React.createElement(SettingsRow, {
-      label: "Sync now",
-      detail: syncDetail,
-      chevron: false,
-      onClick: () => cloud.syncNow()
-    }), c.user && /*#__PURE__*/React.createElement(SettingsRow, {
-      label: "Sign out",
-      chevron: false,
-      onClick: () => cloud.signOut()
-    }))));
+    : c.pending() ? "Saving…" : "Synced";
+  const synced = syncText === "Synced";
+  return h(React.Fragment, null,
+    h(PanelHeader, { title: "Settings", onClose }),
+    h("div", { style: { flex: 1, overflowY: "auto", padding: "8px 18px 16px", display: "flex", flexDirection: "column" } },
+      h(SettingsNameRow, { userName, onSaveName }),
+      h(SettingsPaletteRow, { paletteId, choosePalette, canEdit, open: openRow === "colors", onToggle: toggle("colors") }),
+      h(SettingsModelRow, { open: openRow === "model", onToggle: toggle("model") }),
+      h("div", { className: "settings-backup", style: SETTINGS_ROW },
+        h(DialogIcon, { d: SETTINGS_ICONS.backup }),
+        h("span", { style: { flex: 1 } }, "Backup"),
+        h("button", { type: "button", className: "settings-download", onClick: downloadBackup, style: SETTINGS_ACTION }, "Download"),
+        h("button", {
+          type: "button", className: "settings-restore",
+          onClick: () => restoreInput.current && restoreInput.current.click(),
+          style: { ...SETTINGS_ACTION, paddingLeft: 10 }
+        }, "Restore"),
+        h("input", {
+          ref: restoreInput, type: "file", accept: ".json,application/json", style: { display: "none" },
+          onChange: e => {
+            const f = e.target.files?.[0];
+            if (f) readRestoreFile(f);
+            e.target.value = "";
+          }
+        })),
+      // Signed in: the account and Sign out. Preview (a file opened from
+      // disk): no account, and the row says so in gray.
+      h("div", { className: "settings-account", style: SETTINGS_ROW },
+        h(DialogIcon, { d: SETTINGS_ICONS.account }),
+        h("span", { style: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: c.user ? INK : INK_3 } },
+          c.user ? (c.user.email || "Signed in") : "Preview, not signed in"),
+        c.user && h("button", { type: "button", className: "settings-signout", onClick: () => cloud.signOut(), style: SETTINGS_ACTION }, "Sign out")),
+      h("div", { style: { flex: 1, minHeight: 32 } }),
+      h("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "0 2px" } },
+        h("span", { className: "settings-sync-note", style: { display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: INK_3, minWidth: 0 } },
+          synced && h("svg", {
+            width: "12", height: "12", viewBox: "0 0 24 24", fill: "none", stroke: INK_3, strokeWidth: "2",
+            strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", style: { flexShrink: 0 }
+          }, h("path", { d: "M5 12.5l4.5 4.5L19 7.5" })),
+          syncText,
+          c.user && h("button", {
+            type: "button", className: "settings-sync-now", onClick: () => cloud.syncNow(),
+            style: { border: "none", background: "none", padding: "6px 0 6px 4px", fontFamily: "inherit", fontSize: 11, color: INK_3, textDecoration: "underline", textUnderlineOffset: 2, cursor: "pointer" }
+          }, "Sync now")),
+        h("button", {
+          type: "button", className: "settings-start-fresh", onClick: () => setShowStartFreshConfirm(true),
+          style: { ...SETTINGS_ACTION, color: DANGER, padding: "8px 0" }
+        }, "Start fresh"))));
 }
 // The thin strip down the right edge that opens each sidebar tab: Ideas,
 // Reflections, Seasons and My pillars, with Settings on its own at the foot. The Seasons button carries the small cue
@@ -15424,7 +15455,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v12.1.16";
+  const APP_VERSION = "v12.1.19";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
@@ -15677,7 +15708,8 @@ return /*#__PURE__*/React.createElement("div", {
     closeSidebar, openPillarsSidebar, reflectOnDraggedItem, handlePanelDrop,
     weekStart, selectedPillar, setPillarFocus, openSettingsSidebar,
     settingsPanel: /*#__PURE__*/React.createElement(SettingsPanel, {
-      userName, openNamePrompt, downloadBackup, readRestoreFile,
+      userName, onSaveName: n => { setUserName(n); db.writeRaw(K.userName, n); },
+      downloadBackup, readRestoreFile,
       setShowStartFreshConfirm, onClose: closeSidebar,
       paletteId, choosePalette, canEdit: isOwnView
     })
