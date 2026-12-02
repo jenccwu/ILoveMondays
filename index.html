@@ -7678,7 +7678,9 @@ function waypointReadiness(span, todayStr, cats) {
   const enough = cls === "week"
     ? days.size >= WAYPOINT_MIN_WEEK_DAYS
     : weekCount >= Math.ceil(totalWeeks / 2);
-  const complete = todayStr > span.end;
+  // A week can be written up on its own last day: Sunday evening is when
+  // most people look back on one.
+  const complete = todayStr > span.end || (cls === "week" && todayStr === span.end);
   const reflections = data.reflections.filter(r => !r.fromWaypoint).length;
   const reflectionLevel = reflections === 0 ? "none" : reflections >= Math.max(2, totalWeeks) ? "plenty" : "few";
   // Most of the activity in one week of a longer span.
@@ -7906,6 +7908,91 @@ If the input includes what they said they wanted from this span (their answer to
   s = swap(s, "QUESTIONS\nTwo or three, and they must be ANSWERABLE.",
     `QUESTIONS\n${z.questions}, and they must be ANSWERABLE. One may ask whether a pillar's weekly goal still fits the life they want, but only when its numbers and its purpose give a concrete reason, and never with a new number in it: the goal is theirs to set.`);
   return s;
+}
+
+// ---------------------------------------------------------------------------
+// The weekly Waypoint
+//
+// A week is a quick hit, not a reading to sit down with, so it has its own
+// shape: 01 Pillars (computed, never written by the model), 02 Stand-outs
+// (a bright spot or two, a snag only when there's a clear one), and 03 Your
+// turn (how last week's intention went, one thing worth noticing, and one
+// question about next week, whose answer the next weekly Waypoint opens with).
+// Longer spans keep the season format.
+// ---------------------------------------------------------------------------
+const WEEKLY_SYSTEM = `You write one weekly Waypoint for a person using a weekly life planner: a quick look back at the week just finished. It should take a minute to read. The person answers the questions at the end themselves; your job is to notice, not to conclude.
+
+VOICE
+Warm, plain, specific. Second person, active voice: they are the subject of every sentence about their own week. Short sentences. Name things concretely ("Saturday's pottery class", not "a creative activity"). Optimistic by default, never at the cost of accuracy. No flattery, no advice, no "you should". Never use the words "journey", "embrace", "lean into", "showing up". Use a number only when the number is the point.
+
+STAND-OUTS
+One or two bright spots: the moments of the week most worth noticing — a high point, something new tried, something that went better than before, a rhythm holding. Prefer what their own reflections light up over what merely happened most. Each is ONE sentence, at most 25 words.
+
+A snag only when there is a clear one in the evidence: plans that slipped together and share an obvious cause (the same crowded day, the same clash), or something they themselves wrote went badly. Never invent one, never turn a quiet week into a problem, and never treat a pillar below its weekly target as a snag by itself. Most weeks have no snag. At most one.
+
+For each stand-out, attach a quote only if a reflection in REFLECTIONS supports it: their words, copied exactly, trimmed to one or two sentences, with that reflection's date. Never invent or paraphrase a quote. No reflection to quote: set "quote" to null.
+
+A pillar with no weekly target can appear in a stand-out when something about it is notable. Do not mention targets.
+
+QUESTIONS
+"how": only if the input includes WHAT THEY SAID THEY WANTED FROM THIS SPAN. Ask how that went, quoting a short phrase of their own words in curly quotes, e.g. How did “two walks with a friend” go? Otherwise "".
+"noticing": one question about the most notable thing in the stand-outs or the week — something they could answer in a sentence or two, off the top of their head. Anchor it to something named. It may ask whether something gives them energy, what made it work, or whether they want more of it. Never imply a shortfall, never ask what they are avoiding or where they are settling, and never ask about a target. Example: You made something 4 days this week. Does making things give you energy?
+
+OUTPUT
+Return JSON only. No markdown fence, no preamble.
+{
+  "title": "three to five words naming the week, like a chapter title: plain, specific, sentence case (capitalize only the first word and proper names), no colon, no quotation marks, never the dates",
+  "standouts": [ { "kind": "bright" | "snag", "text": "one sentence", "quote": { "date": "YYYY-MM-DD", "text": "their exact words" } | null } ],
+  "how": "question or empty string",
+  "noticing": "one question"
+}`;
+
+// Days done in the week for each pillar that has a weekly target. Pillars
+// without one are left out: there's nothing to measure them against, and a
+// notable one can still surface as a stand-out or a question.
+function weeklyPillars(data, cats, goals) {
+  return (cats || []).filter(c => c.id !== UNTAGGED_CAT.id).map(c => {
+    const target = goals && goals[c.id] != null ? Number(goals[c.id]) : null;
+    if (!target || target <= 0) return null;
+    const days = new Set();
+    (data.events || []).forEach(e => {
+      if (e.done && ((e.pillarIds || []).indexOf(c.id) !== -1 || (e.pillars || []).indexOf(c.label) !== -1)) days.add(e.ds);
+    });
+    return { id: c.id, label: c.label, target, done: days.size };
+  }).filter(Boolean);
+}
+
+function parseWeeklyJSON(raw, sources) {
+  let s = String(raw || "").trim();
+  s = s.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
+  const first = s.indexOf("{"), last = s.lastIndexOf("}");
+  if (first === -1 || last === -1) throw new Error("no JSON in response");
+  const parsed = JSON.parse(s.slice(first, last + 1));
+  if (!parsed || typeof parsed !== "object") throw new Error("not an object");
+  const hay = normActivity(sources || "");
+  const clean = x => String(x || "").trim();
+  let bright = 0, snag = 0;
+  const standouts = (Array.isArray(parsed.standouts) ? parsed.standouts : [])
+    .filter(x => x && typeof x === "object" && clean(x.text) && (x.kind === "bright" || x.kind === "snag"))
+    .map(x => {
+      let quote = null;
+      if (x.quote && typeof x.quote === "object") {
+        const text = clean(x.quote.text).replace(/^["“]|["”]$/g, "");
+        const date = /^\d{4}-\d{2}-\d{2}$/.test(clean(x.quote.date)) ? clean(x.quote.date) : "";
+        // Their own words only: a quote that isn't in what they wrote is dropped.
+        if (text.length > 6 && hay.indexOf(normActivity(text)) !== -1) quote = { text, date };
+      }
+      return { kind: x.kind, text: clean(x.text), quote };
+    })
+    .filter(x => x.kind === "bright" ? ++bright <= 2 : ++snag <= 1)
+    .sort((a, b) => (a.kind === "snag") - (b.kind === "snag"));
+  return {
+    title: clean(parsed.title).replace(/["“”]/g, "").replace(/[.:]+$/, "").split(/\s+/).filter(Boolean).slice(0, 7).join(" "),
+    headline: "",
+    sections: [],
+    questions: [],
+    weekly: { standouts, how: clean(parsed.how), noticing: clean(parsed.noticing) }
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -8139,6 +8226,9 @@ function buildSeasonPrompt({ season, data, signals, prevReading, prevNotes, ownN
     lines.push(`PREVIOUS WAYPOINT (${prevReading.label}) — what was said then:`);
     lines.push(JSON.stringify({
       headline: prevReading.reading && prevReading.reading.headline,
+      // A weekly Waypoint has stand-outs where a longer one has sections.
+      standouts: prevReading.reading && prevReading.reading.weekly
+        ? (prevReading.reading.weekly.standouts || []).map(x => x.text) : undefined,
       sections: ((prevReading.reading && prevReading.reading.sections) || []).map(s => ({
         heading: s.heading,
         entries: (s.entries || []).map(e => ({ title: e.title, body: e.body }))
@@ -8367,9 +8457,10 @@ async function generateSeasonReading(season, { cats, goals, userName, store, mod
       target: goals && goals[c.id] != null ? goals[c.id] : null
     }))
   });
+  const weekly = cls === "week";
   const raw = await firebaseGeminiProvider.complete({
     model,
-    system: waypointSystem(cls),
+    system: weekly ? WEEKLY_SYSTEM : waypointSystem(cls),
     prompt,
     // The Waypoint itself is a few thousand tokens at most. The rest of this
     // ceiling is headroom for models that think before they answer and charge
@@ -8382,9 +8473,14 @@ async function generateSeasonReading(season, { cats, goals, userName, store, mod
   // what they wrote back on the last Waypoint.
   const sources = data.reflections.filter(r => !r.fromWaypoint).map(r => r.text)
     .concat(prevNotes, carried).join("\n");
-  const reading = parseSeasonJSON(raw, (cats || []).map(c => c.label), { min: size.min, maxHunches: size.hunches, sources });
+  const reading = weekly
+    ? parseWeeklyJSON(raw, sources)
+    : parseSeasonJSON(raw, (cats || []).map(c => c.label), { min: size.min, maxHunches: size.hunches, sources });
   return {
-    ledger: seasonLedger(signals, cats, goals),
+    ledger: weekly ? [] : seasonLedger(signals, cats, goals),
+    // A week's pillars are counted here, at the time of writing, like the
+    // ledger: days done against each weekly target.
+    ...(weekly ? { weekPillars: weeklyPillars(data, cats, goals) } : {}),
     id: season.id,
     label: season.label,
     kind: season.kind || (seasonFromId(season.id) ? "season" : "custom"),
@@ -9197,7 +9293,103 @@ function WaypointLookingForward({ entry, cats, canEdit, onNote, onAddIntention }
   );
 }
 
-function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, onOpenSettings, onAddIntention, onDelete, onClose, onNote, onPillarPurpose, onPillarTarget, onPillarRename, onRegenerate, busy, error, aiReady, actionsBusy, actionsError, onSuggestActions, onApplyAction, onDismissAction, onEditAction, onRepillarAction, onAddOwnAction, actionsNote }) {
+// The week a nudge asks about: on Sunday, the week ending today; on Monday,
+// the week that ended yesterday. No nudge on other days.
+const WAYPOINT_NUDGE_KEY = "ilm:waypointNudgeHidden";
+function weeklyNudgeSpan(todayStr) {
+  const dow = dsToDate(todayStr).getDay();
+  const thisMonday = ymd(mondayOfDate(todayStr));
+  if (dow === 0) return { ...makeSpan(thisMonday, todayStr, "week"), when: "this week" };
+  if (dow === 1) { const last = dsAdd(thisMonday, -7); return { ...makeSpan(last, dsAdd(last, 6), "week"), when: "last week" }; }
+  return null;
+}
+// A quiet line above the calendar on Sunday and Monday: an orange pin and
+// "Drop a pin on this week". Gone once that week's Waypoint is written, or
+// when you close it.
+function WaypointNudge({ when, busy, onWrite, onHide, compact }) {
+  const h = React.createElement;
+  return h("div", {
+    className: "waypoint-nudge",
+    style: { display: "flex", alignItems: "center", gap: 4, ...(compact ? { padding: "6px 14px", borderTop: `1px solid ${HAIRLINE}`, background: SURFACE } : {}) }
+  },
+    h("button", {
+      type: "button", className: "waypoint-nudge-go", onClick: onWrite, disabled: busy,
+      style: { display: "flex", alignItems: "center", gap: 6, border: "none", background: "none", padding: "6px 2px", fontFamily: "inherit", fontSize: 13, fontWeight: 600, color: busy ? INK_3 : ACCENT, cursor: busy ? "default" : "pointer" }
+    },
+      h("svg", { width: 13, height: 13, viewBox: "0 0 24 24", "aria-hidden": "true" },
+        h("path", { fill: busy ? INK_3 : ACCENT, fillRule: "evenodd", d: "M12 19.4 C12 19.4 5.6 13.2 5.6 8.7 A6.4 6.4 0 0 1 18.4 8.7 C18.4 13.2 12 19.4 12 19.4Z M12 6.3 A2.4 2.4 0 1 0 12 11.1 A2.4 2.4 0 1 0 12 6.3Z" })),
+      busy ? "Writing your Waypoint…" : `Drop a pin on ${when}`),
+    !busy && h("button", {
+      type: "button", className: "waypoint-nudge-hide", "aria-label": "Hide", title: "Hide", onClick: onHide,
+      style: { border: "none", background: "none", padding: "4px 6px", fontFamily: "inherit", fontSize: 16, lineHeight: 1, color: INK_3, cursor: "pointer", marginLeft: compact ? "auto" : 0 }
+    }, "\u00d7"));
+}
+
+// ---------------------------------------------------------------------------
+// WeeklyWaypointBody: 01 Pillars, 02 Stand-outs, 03 Your turn.
+// ---------------------------------------------------------------------------
+const WEEKLY_FORWARD_Q = "What would make next week one to look forward to?";
+function WeeklyWaypointBody({ entry, cats, canRespond, onNote, onOpenQuote }) {
+  const h = React.createElement;
+  const w = (entry.reading || {}).weekly || {};
+  const notes = entry.notes || {};
+  const label = { fontSize: 10, fontWeight: 600, letterSpacing: "0.1em", textTransform: "uppercase", color: INK_3 };
+  const lead = { fontSize: 15, lineHeight: 1.6, color: INK, maxWidth: "34em" };
+  // Pillars are drawn in today's colours and names, matched by id; a pillar
+  // deleted since keeps the name it was written under, in gray.
+  const rows = (entry.weekPillars || []).map(p => ({ ...p, cat: (cats || []).find(c => c.id === p.id) || null }));
+  const groups = [
+    { key: "swing", label: "In full swing", items: rows.filter(p => p.done >= p.target) },
+    { key: "squeezed", label: "Got squeezed", items: rows.filter(p => p.done < p.target) }
+  ].filter(g => g.items.length);
+  const standouts = w.standouts || [];
+  let n = 0;
+  const num = () => String(++n).padStart(2, "0");
+  const tile = p => h("div", {
+    key: p.id, className: "weekly-pillar",
+    style: { display: "flex", alignItems: "center", gap: 10, background: p.cat ? (p.cat.bg || WASH) : WASH, borderRadius: TILE_RADIUS, padding: "7px 10px" }
+  },
+    h(PillarRing, {
+      goal: p.target, done: p.done, planned: 0, size: 32,
+      color: p.cat ? p.cat.color : FAINT, deep: p.cat ? catDeep(p.cat) : INK_3,
+      title: `${p.cat ? p.cat.label : p.label}: ${p.done} day${p.done === 1 ? "" : "s"} done, of ${p.target} a week`
+    }),
+    h("span", {
+      style: { fontSize: 11, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", color: p.cat ? INK : INK_3, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }
+    }, p.cat ? p.cat.label : p.label));
+  const question = (key, text, prompt) => h("div", { key, className: `weekly-q-${key}`, style: { marginBottom: 16 } },
+    h("div", { style: lead }, text),
+    h(SeasonNote, { value: notes[key] || "", canEdit: canRespond, prompt: prompt || "In a sentence or two…", onSave: t => onNote(key, t) }));
+  return h("div", { className: "weekly-waypoint" },
+    groups.length > 0 && h("div", { style: { marginBottom: 28 } },
+      h(SeasonSectionHead, { num: num(), title: "Pillars" }),
+      h("div", { style: { display: "grid", gridTemplateColumns: groups.length > 1 ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)", gap: 16, maxWidth: groups.length > 1 ? "none" : 300 } },
+        groups.map(g => h("div", { key: g.key, className: `weekly-group-${g.key}`, style: { display: "flex", flexDirection: "column", gap: 8, minWidth: 0 } },
+          h("div", { style: label }, g.label),
+          g.items.map(tile))))),
+    standouts.length > 0 && h("div", { style: { marginBottom: 28 } },
+      h(SeasonSectionHead, { num: num(), title: "Stand-outs" }),
+      standouts.map((s, i) => h("div", { key: i, className: `weekly-standout weekly-${s.kind}`, style: { marginBottom: 18 } },
+        h("div", { style: { ...label, marginBottom: 5 } }, s.kind === "snag" ? "Snag" : "Bright spot"),
+        h("div", { style: lead }, s.text),
+        s.quote && h("div", { style: { marginTop: 6, maxWidth: "38em" } },
+          h("div", { style: { fontSize: 13, lineHeight: 1.65, color: INK_2, fontStyle: "italic" } }, `“${s.quote.text}”`),
+          s.quote.date && (onOpenQuote
+            ? h("button", {
+                type: "button", className: "weekly-quote-date", onClick: () => onOpenQuote(s.quote.date),
+                style: { border: "none", background: "none", padding: "2px 0", fontFamily: "inherit", fontSize: 11, fontWeight: 600, color: ACCENT, cursor: "pointer" }
+              }, `${fmtShortDate(s.quote.date)} →`)
+            : h("div", { style: { fontSize: 11, color: INK_3, marginTop: 2 } }, fmtShortDate(s.quote.date))))))),
+    h("div", { style: { marginBottom: 8 } },
+      h(SeasonSectionHead, { num: num(), title: "Your turn" }),
+      question("how", w.how || "How did the week go?"),
+      w.noticing && question("notice", w.noticing, "Thoughts?"),
+      // Answered here, read back by next week's Waypoint as what this week
+      // wanted, and asked about in its "how".
+      question("fwd", WEEKLY_FORWARD_Q)));
+}
+
+function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, onOpenSettings, onAddIntention, onDelete, onClose, onNote, onPillarPurpose, onPillarTarget, onPillarRename, onRegenerate, busy, error, aiReady, actionsBusy, actionsError, onSuggestActions, onApplyAction, onDismissAction, onEditAction, onRepillarAction, onAddOwnAction, actionsNote, onOpenQuote }) {
   // Earlier versions are kept when a Waypoint is written again. Choosing one
   // shows it in place of the latest, read-only, notes included.
   const [viewing, setViewing] = useState(null);
@@ -9313,6 +9505,8 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
             ? `Read early, from ${entry.counts.weeks} weeks and ${entry.counts.reflections} reflections. `
             : "Read early, from part of a span. ",
           "Reflections open when the span ends."),
+
+        r.weekly && React.createElement(WeeklyWaypointBody, { entry, cats, canRespond, onNote, onOpenQuote }),
 
         // The season in a few sentences, tinted and banded so it reads as the
         // one thing to stop on. Warmer and larger than the body, still unbolded
@@ -9498,14 +9692,14 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
         // intentions you wrote, handed back, and one question whose answer
         // the next Waypoint opens with. Older readings keep the "Next season"
         // suggestions they were written with.
-        !partial && Array.isArray(r.intentions) && React.createElement(WaypointLookingForward, {
+        !r.weekly && !partial && Array.isArray(r.intentions) && React.createElement(WaypointLookingForward, {
           entry,
           cats,
           canEdit: canRespond,
           onNote,
           onAddIntention
         }),
-        !partial && !Array.isArray(r.intentions) && React.createElement(SeasonActions, {
+        !r.weekly && !partial && !Array.isArray(r.intentions) && React.createElement(SeasonActions, {
           entry,
           cats,
           canEdit,
@@ -13558,6 +13752,19 @@ function useSeasonFlow({
       return null;
     }
   }, [todayStr, isOwnView, lastWeekWritten]);
+  // The Sunday/Monday nudge on the calendar, for the week just finishing.
+  const nudgeSpan = weeklyNudgeSpan(todayStr);
+  const nudgeWritten = Boolean(nudgeSpan && seasonsStore.get(nudgeSpan.id));
+  const [nudgeHidden, setNudgeHidden] = useState(() => lsGet(WAYPOINT_NUDGE_KEY));
+  const nudgeReady = React.useMemo(() => {
+    if (!isOwnView || !nudgeSpan || nudgeWritten) return false;
+    try { return waypointReadiness(nudgeSpan, todayStr, cats).ready; } catch { return false; }
+  }, [todayStr, isOwnView, nudgeWritten]);
+  const nudgeShown = Boolean(nudgeReady && nudgeSpan && nudgeHidden !== nudgeSpan.id);
+  const waypointNudge = nudgeShown ? {
+    span: nudgeSpan,
+    hide: () => { lsSet(WAYPOINT_NUDGE_KEY, nudgeSpan.id); setNudgeHidden(nudgeSpan.id); }
+  } : null;
   // Reading a season is one network call over three months of text, so it
   // is slow by nature. Failure is reported in the panel rather than thrown
   // away: a key that has expired and a model that answered with prose are
@@ -13672,7 +13879,7 @@ function useSeasonFlow({
     seasonsStore, seasonBusy, seasonError, setSeasonError, seasonActionsBusy,
     seasonActionsError, seasonActionsNote, openSeasonId, setOpenSeasonId,
     seasonCue, runSeasonReading, suggestSeasonActions, applySeasonSuggestion,
-    addOwnSeasonAction
+    addOwnSeasonAction, waypointNudge
   };
 }
 
@@ -14333,7 +14540,7 @@ function Planner() {
     seasonsStore, seasonBusy, seasonError, setSeasonError, seasonActionsBusy,
     seasonActionsError, seasonActionsNote, openSeasonId, setOpenSeasonId,
     seasonCue, runSeasonReading, suggestSeasonActions, applySeasonSuggestion,
-    addOwnSeasonAction
+    addOwnSeasonAction, waypointNudge
   } = useSeasonFlow({
     cats, goals, userName, todayStr, isOwnView, ideasStore, saveCats
   });
@@ -15455,7 +15662,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v12.1.19";
+  const APP_VERSION = "v12.2.1";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
@@ -15467,6 +15674,12 @@ function Planner() {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     setOffset(o => o + delta);
   }
+  const waypointNudgeEl = waypointNudge && {
+    when: waypointNudge.span.when,
+    busy: seasonBusy === waypointNudge.span.id,
+    onWrite: () => { openSeasonsSidebar(); runSeasonReading(waypointNudge.span); },
+    onHide: waypointNudge.hide
+  };
   const phoneLayout = phonePortrait && /*#__PURE__*/React.createElement("div", {
     style: { height: "100dvh", display: "flex", flexDirection: "column", overflow: "hidden" }
   }, /*#__PURE__*/React.createElement(PhoneHeader, {
@@ -15478,7 +15691,7 @@ function Planner() {
       ? openCreate(ymd(dates[phoneDay]), null, null)
       : openCreate(ymd(dates.find(d => ymd(d) === todayStr) || dates[0]), null, null, [phonePillarId || displayCats[0]?.id].filter(Boolean)) : null,
     stripSwipe: swipeHandlers(phoneStripSwipeRef, () => phoneStepWeek(1), () => phoneStepWeek(-1))
-  }), viewMode === "calendar" ? /*#__PURE__*/React.createElement("div", {
+  }), waypointNudgeEl && /*#__PURE__*/React.createElement(WaypointNudge, { ...waypointNudgeEl, compact: true }), viewMode === "calendar" ? /*#__PURE__*/React.createElement("div", {
     ref: phoneScrollRef,
     ...swipeHandlers(phoneDaySwipeRef, () => phoneStepDay(1), () => phoneStepDay(-1)),
     style: { flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", borderTop: `1px solid ${HAIRLINE}`, background: SURFACE }
@@ -15622,7 +15835,9 @@ return /*#__PURE__*/React.createElement("div", {
     }
   }, viewSwitch), /*#__PURE__*/React.createElement(WeekNav, {
     offset, setOffset, dates
-  })), (viewMode === "calendar" ? /*#__PURE__*/React.createElement(CalendarView, {
+  }), waypointNudgeEl && /*#__PURE__*/React.createElement("div", {
+    style: { position: "absolute", right: 2, top: "50%", transform: "translateY(-50%)" }
+  }, /*#__PURE__*/React.createElement(WaypointNudge, waypointNudgeEl))), (viewMode === "calendar" ? /*#__PURE__*/React.createElement(CalendarView, {
     ...calendarProps,
     dates: dates,
     toolbar: null
@@ -15729,6 +15944,13 @@ return /*#__PURE__*/React.createElement("div", {
       seasonsStore.markApplied(openSeasonId, `intent:${i}`, cat.label);
     },
     onNote: (key, text) => seasonsStore.setNote(openSeasonId, key, text),
+    // A quoted reflection's date: go to that week and open its reflections.
+    onOpenQuote: ds => {
+      const weeks = Math.round((dsToDate(ymd(mondayOfDate(ds))) - dsToDate(ymd(mondayOfDate(todayStr)))) / (7 * 864e5));
+      setOpenSeasonId(null);
+      setOffset(weeks);
+      openReflectionsOnly();
+    },
     aiReady: readAIConnection().ready,
     actionsBusy: seasonActionsBusy,
     actionsError: seasonActionsError,
