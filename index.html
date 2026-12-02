@@ -7926,11 +7926,16 @@ VOICE
 Warm, plain, specific. Second person, active voice: they are the subject of every sentence about their own week. Short sentences. Name things concretely ("Saturday's pottery class", not "a creative activity"). Optimistic by default, never at the cost of accuracy. No flattery, no advice, no "you should". Never use the words "journey", "embrace", "lean into", "showing up". Use a number only when the number is the point.
 
 STAND-OUTS
-One or two bright spots: the moments of the week most worth noticing — a high point, something new tried, something that went better than before, a rhythm holding. Prefer what their own reflections light up over what merely happened most. Each is ONE sentence, at most 25 words.
+Two or three, and they are PATTERNS, not single moments. Look across the week's activities and reflections for what links several of them: a kind of activity that kept filling them up, a kind that kept falling flat, the same thing helping on different days. The most insightful stand-out is often a split inside one kind of thing — some time with people filled them up while other time with people felt like obligation — so name what the good ones had in common and what the flat ones had in common. A single activity earns a stand-out only when it was clearly the week's high or low point.
 
-A snag only when there is a clear one in the evidence: plans that slipped together and share an obvious cause (the same crowded day, the same clash), or something they themselves wrote went badly. Never invent one, never turn a quiet week into a problem, and never treat a pillar below its weekly target as a snag by itself. Most weeks have no snag. At most one.
+Three kinds:
+- "bright": a pattern that went well. One or two.
+- "pattern": a split or contrast across similar activities, good and not so good together. At most one, and only when the evidence shows both sides.
+- "snag": a pattern that went badly — something that drained them or kept slipping for the same reason, in their words or plainly in the plans. Never invent one, never turn a quiet week into a problem, and never treat a pillar below its weekly target as a snag by itself. At most one; most weeks have none.
 
-For each stand-out, attach a quote only if a reflection in REFLECTIONS supports it: their words, copied exactly, trimmed to one or two sentences, with that reflection's date. Never invent or paraphrase a quote. No reflection to quote: set "quote" to null.
+Each is ONE sentence, at most 30 words, naming the activities concretely ("coffee with Ana and the walk with Sam", not "social time").
+
+Back each one with up to two quotes from DIFFERENT reflections, ideally different days, so the reader sees the pattern rather than a single moment: their words, copied exactly, trimmed to one sentence each, with that reflection's date. Never invent or paraphrase a quote. No reflection to quote: an empty list.
 
 Tag each stand-out with the pillar or pillars it belongs to, by exact name from PILLARS, or an empty list if none fits. A pillar with no weekly target can appear in a stand-out when something about it is notable. Do not mention targets.
 
@@ -7940,13 +7945,13 @@ QUESTIONS
 1. A CONTRAST in their own words: two similar things that felt different — one connection that filled them up and one that felt flat, one session that flowed and one that dragged. Name both and ask what made the difference. Example: Coffee with Ana filled you up; Tuesday's call felt flat. What made the difference?
 2. Something that did not go well: a reflection where they sound drained, frustrated, disappointed or flat, or a pillar in GOT SQUEEZED with a reason the evidence shows (plans that slipped together, a crowded day). Name it plainly and ask about the choice in front of them, not the shortfall behind them. Example: Connect got squeezed — both plans fell on Thursday. What would protect them next week?
 3. Only if neither exists: something notable and good, asking whether it gives them energy or what made it work.
-Something they could answer in a sentence or two, off the top of their head, anchored to something named. Never ask what they are avoiding, where they are settling or why they failed, and never ask about a target number.
+If a stand-out already names the contrast, ask about it rather than restating it. Something they could answer in a sentence or two, off the top of their head, anchored to something named. Never ask what they are avoiding, where they are settling or why they failed, and never ask about a target number.
 
 OUTPUT
 Return JSON only. No markdown fence, no preamble.
 {
   "title": "three to five words naming the week, like a chapter title: plain, specific, sentence case (capitalize only the first word and proper names), no colon, no quotation marks, never the dates",
-  "standouts": [ { "kind": "bright" | "snag", "text": "one sentence", "pillars": ["<exact pillar name>"], "quote": { "date": "YYYY-MM-DD", "text": "their exact words" } | null } ],
+  "standouts": [ { "kind": "bright" | "pattern" | "snag", "text": "one sentence", "pillars": ["<exact pillar name>"], "quotes": [ { "date": "YYYY-MM-DD", "text": "their exact words" } ] } ],
   "how": "question or empty string",
   "noticing": "one question"
 }`;
@@ -7975,23 +7980,27 @@ function parseWeeklyJSON(raw, sources, knownPillars = []) {
   if (!parsed || typeof parsed !== "object") throw new Error("not an object");
   const hay = normActivity(sources || "");
   const clean = x => String(x || "").trim();
-  let bright = 0, snag = 0;
+  let bright = 0, pattern = 0, snag = 0;
+  const KINDS = ["bright", "pattern", "snag"];
+  const quoteOf = q => {
+    if (!q || typeof q !== "object") return null;
+    const text = clean(q.text).replace(/^["“]|["”]$/g, "");
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(clean(q.date)) ? clean(q.date) : "";
+    // Their own words only: a quote that isn't in what they wrote is dropped.
+    return text.length > 6 && hay.indexOf(normActivity(text)) !== -1 ? { text, date } : null;
+  };
   const standouts = (Array.isArray(parsed.standouts) ? parsed.standouts : [])
-    .filter(x => x && typeof x === "object" && clean(x.text) && (x.kind === "bright" || x.kind === "snag"))
+    .filter(x => x && typeof x === "object" && clean(x.text) && KINDS.indexOf(x.kind) !== -1)
     .map(x => {
-      let quote = null;
-      if (x.quote && typeof x.quote === "object") {
-        const text = clean(x.quote.text).replace(/^["“]|["”]$/g, "");
-        const date = /^\d{4}-\d{2}-\d{2}$/.test(clean(x.quote.date)) ? clean(x.quote.date) : "";
-        // Their own words only: a quote that isn't in what they wrote is dropped.
-        if (text.length > 6 && hay.indexOf(normActivity(text)) !== -1) quote = { text, date };
-      }
+      const raw = Array.isArray(x.quotes) ? x.quotes : x.quote ? [x.quote] : [];
+      const quotes = [];
+      raw.map(quoteOf).filter(Boolean).forEach(q => { if (!quotes.some(o => o.text === q.text)) quotes.push(q); });
       const pillars = (Array.isArray(x.pillars) ? x.pillars : [])
         .map(clean).filter(n => n && knownPillars.indexOf(n) !== -1).slice(0, 3);
-      return { kind: x.kind, text: clean(x.text), pillars, quote };
+      return { kind: x.kind, text: clean(x.text), pillars, quotes: quotes.slice(0, 2) };
     })
-    .filter(x => x.kind === "bright" ? ++bright <= 2 : ++snag <= 1)
-    .sort((a, b) => (a.kind === "snag") - (b.kind === "snag"));
+    .filter(x => x.kind === "bright" ? ++bright <= 2 : x.kind === "pattern" ? ++pattern <= 1 : ++snag <= 1)
+    .sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
   return {
     title: clean(parsed.title).replace(/["“”]/g, "").replace(/[.:]+$/, "").split(/\s+/).filter(Boolean).slice(0, 7).join(" "),
     headline: "",
@@ -9386,7 +9395,7 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote, onOpenQuote }) {
       h(SeasonSectionHead, { num: num(), title: "Stand-outs" }),
       standouts.map((s, i) => h("div", { key: i, className: `weekly-standout weekly-${s.kind}`, style: { marginBottom: 18 } },
         h("div", { style: { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 7, marginBottom: 5 } },
-          h("span", { style: label }, s.kind === "snag" ? "Snag" : "Bright spot"),
+          h("span", { style: label }, s.kind === "snag" ? "Snag" : s.kind === "pattern" ? "Pattern" : "Bright spot"),
           (s.pillars || []).map(pl => {
             const cat = (cats || []).find(c => c.label === pl);
             return h("span", {
@@ -9397,14 +9406,14 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote, onOpenQuote }) {
         h("div", { style: lead }, s.text),
         // Led by the day of the week: in a look back at one week, "Saturday"
         // says more than a date. The day is the link to that reflection.
-        s.quote && h("div", { style: { marginTop: 6, maxWidth: "38em", fontSize: 13, lineHeight: 1.65 } },
-          s.quote.date && (onOpenQuote
+        (s.quotes || (s.quote ? [s.quote] : [])).map((q, qi) => h("div", { key: qi, className: "weekly-quote", style: { marginTop: qi ? 3 : 6, maxWidth: "38em", fontSize: 13, lineHeight: 1.65 } },
+          q.date && (onOpenQuote
             ? h("button", {
-                type: "button", className: "weekly-quote-date", onClick: () => onOpenQuote(s.quote.date),
+                type: "button", className: "weekly-quote-date", onClick: () => onOpenQuote(q.date),
                 style: { border: "none", background: "none", padding: 0, marginRight: 6, fontFamily: "inherit", fontSize: 13, fontWeight: 600, color: ACCENT, cursor: "pointer" }
-              }, weekdayName(s.quote.date))
-            : h("span", { style: { fontWeight: 600, color: INK_2, marginRight: 6 } }, weekdayName(s.quote.date))),
-          h("span", { style: { color: INK_2, fontStyle: "italic" } }, `“${s.quote.text}”`))))),
+              }, weekdayName(q.date))
+            : h("span", { style: { fontWeight: 600, color: INK_2, marginRight: 6 } }, weekdayName(q.date))),
+          h("span", { style: { color: INK_2, fontStyle: "italic" } }, `\u201c${q.text}\u201d`)))))),
     h("div", { style: { marginBottom: 8 } },
       h(SeasonSectionHead, { num: num(), title: "Your turn" }),
       question("how", w.how || "How did the week go?"),
@@ -15687,7 +15696,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v12.2.2";
+  const APP_VERSION = "v12.2.3";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
