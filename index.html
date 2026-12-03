@@ -7839,9 +7839,7 @@ The RHYTHMS block lists what actually recurred across the season, however it sta
 PILLARS
 Tag every entry with the pillars it touches, by exact name. An observation that spans three of them should say so — that is the most useful thing about it, and it is what tells the reader the pattern has no home in their current structure.
 
-Where someone has stated a PURPOSE for a pillar, that is the standard the season is measured against, not the weekly target. A count below target where the purpose was served is a good season, and you should say so. Never treat a missed number as a failure; if the numbers and the purpose disagree, the number is the thing to question. Their targets were set at the start and may have outlived the phase they were set in.
-
-Where a pillar has no stated purpose, describe what it held and leave it there.
+Judge each pillar by what it held and what they wrote about it, not by the weekly target. A count below target can still be a good season, and where their own words say so, you should too. Never treat a missed number as a failure; if the numbers and their words disagree, the number is the thing to question. Their targets were set at the start and may have outlived the phase they were set in.
 
 QUESTIONS
 Two or three, and they must be ANSWERABLE. Aim for something a thoughtful person could answer in two or three sentences, off the top of their head, because it is about something concrete in their life: what they want a particular pillar to give them, what to do about a specific activity that has gone quiet, which of two things they'd rather have more of.
@@ -7890,7 +7888,7 @@ COVERAGE
 The COVERAGE line below says how many of the span's weeks had anything planned. If it is fewer than all of them, say so once, plainly and without judgement, where it matters (for example "You planned activities in 7 of these 13 weeks; the rest went unrecorded."). Never treat unrecorded weeks as empty weeks.
 
 FEW OR NO REFLECTIONS
-The REFLECTION LEVEL line says how much they wrote. With plenty, work as described. With few, build observations mostly from what they planned and did, use the quotes there are, and say plainly that there was little to quote. With none, describe what they did and how it compared with their purposes, cite planned items as evidence (their date and wording), and never invent how anything felt.
+The REFLECTION LEVEL line says how much they wrote. With plenty, work as described. With few, build observations mostly from what they planned and did, use the quotes there are, and say plainly that there was little to quote. With none, describe what they did and how it compared with their weekly targets, cite planned items as evidence (their date and wording), and never invent how anything felt.
 
 LOOKING FORWARD
 Fill "intentions" with up to five things they said they want, plan, or hope to do — copied word for word from their REFLECTIONS or from their notes on the previous Waypoint. Only their own words, only forward-looking ones, never your paraphrase, and never something they have plainly already done. Tag each with the one pillar it belongs to, by exact name, or "" if none fits. If they said nothing forward-looking, return an empty list; do not invent.
@@ -7907,7 +7905,7 @@ If the input includes what they said they wanted from this span (their answer to
   s = swap(s, "\"questions\": [\"two or three questions this season raises, unanswered\"]",
     `"questions": ["${z.questions.toLowerCase()} this span raises, unanswered"]`);
   s = swap(s, "QUESTIONS\nTwo or three, and they must be ANSWERABLE.",
-    `QUESTIONS\n${z.questions}, and they must be ANSWERABLE. One may ask whether a pillar's weekly goal still fits the life they want, but only when its numbers and its purpose give a concrete reason, and never with a new number in it: the goal is theirs to set.`);
+    `QUESTIONS\n${z.questions}, and they must be ANSWERABLE. One may ask whether a pillar's weekly goal still fits the life they want, but only when its numbers and their own words give a concrete reason, and never with a new number in it: the goal is theirs to set.`);
   return s;
 }
 
@@ -8052,10 +8050,10 @@ function buildSeasonActionsPrompt({ entry, pillars, benches, kept, declined }) {
   lines.push(`SEASON: ${entry.label}`);
   if (r.headline) lines.push(`THE SEASON IN SHORT: ${r.headline}`);
   lines.push("");
-  lines.push("PILLARS (name | purpose | what is already on the bench):");
+  lines.push("PILLARS (name | what is already on the bench):");
   (pillars || []).forEach(p => {
     const bench = (benches[p.label] || []).slice(0, 25);
-    lines.push(`- ${p.label} | ${p.purpose || "no stated purpose"} | ${bench.length ? bench.join("; ") : "empty"}`);
+    lines.push(`- ${p.label} | ${bench.length ? bench.join("; ") : "empty"}`);
   });
   lines.push("");
   lines.push("THE READING:");
@@ -8176,7 +8174,7 @@ function parseSeasonActionsJSON(raw, pillarNames, avoid) {
 async function generateSeasonActions(entry, { cats, ideas, kept, declined, avoid, model: modelOverride }) {
   const conn = readAIConnection();
   if (!conn.ready) throw new Error("no-connection");
-  const pillars = (cats || []).map(c => ({ label: c.label, purpose: String(c.purpose || "").trim() }));
+  const pillars = (cats || []).map(c => ({ label: c.label }));
   const benches = {};
   (cats || []).forEach(c => {
     benches[c.label] = ((ideas || {})[c.id] || []).map(i => String(i.text || "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").trim()).filter(Boolean);
@@ -8206,9 +8204,9 @@ function buildSeasonPrompt({ season, data, signals, prevReading, prevNotes, ownN
   }
   if (userName) lines.push(`PERSON: ${userName}`);
   lines.push("");
-  lines.push("PILLARS — their own priorities, in their own words. A purpose is what they said this pillar is FOR; judge the season against that, not against the weekly number:");
+  lines.push("PILLARS — their own priorities. Judge the span by what they did and wrote, not against the weekly number:");
   (pillars || []).forEach(p => {
-    lines.push(`- ${p.label}${p.target != null ? ` | target ${p.target}/week` : " | no target"}${p.purpose ? ` | purpose: ${p.purpose}` : " | no stated purpose"}`);
+    lines.push(`- ${p.label}${p.target != null ? ` | target ${p.target}/week` : " | no target"}`);
   });
   lines.push("Use these names exactly in any action or pillar tag.");
   lines.push("");
@@ -8408,13 +8406,12 @@ function seasonLedger(signals, cats, goals) {
   return (cats || []).map(c => ({
     id: c.id,
     pillar: c.label,
-    purpose: String(c.purpose || "").trim(),
     target: goals && goals[c.id] != null ? goals[c.id] : null,
     // Days, matching the target it is printed beside.
     perWeek: Math.round(((doneDays[c.label] || 0) / weeks) * 10) / 10,
     total: doneDays[c.label] || 0,
     items: items[c.label] || 0
-  })).filter(r => r.total > 0 || r.items > 0 || r.target != null || r.purpose);
+  })).filter(r => r.total > 0 || r.items > 0 || r.target != null);
 }
 
 // The most recent earlier Waypoint of a similar length, for "Since your last
@@ -8464,7 +8461,6 @@ async function generateSeasonReading(season, { cats, goals, userName, store, mod
     userName,
     pillars: (cats || []).map(c => ({
       label: c.label,
-      purpose: String(c.purpose || "").trim(),
       target: goals && goals[c.id] != null ? goals[c.id] : null
     }))
   });
@@ -8790,26 +8786,20 @@ function fmtShortDate(ds) {
 // The end of a season is the one moment when the question "is this still what
 // I want out of this pillar?" can be asked with three months of evidence
 // sitting right above it. Everywhere else in the app a target is just a
-// number to hit. Here it is up for renegotiation, and the purpose beside it
-// is the thing being renegotiated against.
+// number to hit. Here it is up for renegotiation, against what the season
+// actually held.
 //
 // Adjustments are folded away until asked for, because most pillars will need
 // none, and a row of controls on every pillar would turn a look back into a
 // form to fill in.
 // ---------------------------------------------------------------------------
-function SeasonPillarRow({ row, cat, note, pillarNote, canEdit, goalFor, onNote, onSetPurpose, onSetTarget, onRename }) {
-  // Name, purpose and target are read live off the pillar rather than out of
+function SeasonPillarRow({ row, cat, note, pillarNote, canEdit, goalFor, onNote, onSetTarget, onRename }) {
+  // Name and target are read live off the pillar rather than out of
   // the stored ledger, so an edit made in this row shows up in it immediately
   // instead of leaving the row describing the season's starting state. The
   // ledger's own copies are the fallback for a pillar that has since been
   // deleted.
   const name = (cat && cat.label) || row.pillar;
-  // Two values, deliberately. An editable field must be bound to the raw
-  // stored string: bind it to a trimmed one and the space you just typed is
-  // removed before the next character arrives, which makes the field
-  // unspaceable. Trimming is for display only.
-  const purposeRaw = cat ? String(cat.purpose || "") : String(row.purpose || "");
-  const purpose = purposeRaw.trim();
   const target = cat && goalFor ? goalFor(cat.id) : row.target;
   const [adjusting, setAdjusting] = useState(false);
   const [nameVal, setNameVal] = useState(name);
@@ -8833,9 +8823,6 @@ function SeasonPillarRow({ row, cat, note, pillarNote, canEdit, goalFor, onNote,
     style: { borderLeft: `3px solid ${deep}`, paddingLeft: 10, marginBottom: 16 }
   },
     React.createElement("div", { style: { fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.07em", color: INK } }, name),
-    purpose && React.createElement("div", {
-      style: { fontSize: 13, lineHeight: 1.55, color: INK_2, marginTop: 1 }
-    }, purpose),
     React.createElement("div", { style: { fontSize: 11, color: INK_3, marginTop: 2 } },
       `${row.perWeek} days/week${target != null ? ` \u00b7 ${target} intended` : ""} \u00b7 ${row.total} day${row.total === 1 ? "" : "s"} in the season`),
     pillarNote && React.createElement("div", {
@@ -8846,7 +8833,7 @@ function SeasonPillarRow({ row, cat, note, pillarNote, canEdit, goalFor, onNote,
       value: note || "",
       canEdit: canEdit,
       onSave: onNote,
-      prompt: purpose ? "Did this give you what you hoped?" : "What are you hoping this gives you?"
+      prompt: "Is this giving you what you want?"
     }),
 
     canEdit && React.createElement("button", {
@@ -8875,29 +8862,6 @@ function SeasonPillarRow({ row, cat, note, pillarNote, canEdit, goalFor, onNote,
         gap: 8
       }
     },
-      React.createElement("div", null,
-        React.createElement("div", { style: { ...SIDEBAR_SECTION_LABEL, margin: "0 0 4px" } }, "Purpose"),
-        React.createElement("textarea", {
-          value: purposeRaw,
-          onChange: e => onSetPurpose(e.target.value),
-          rows: 2,
-          placeholder: "What are you hoping this gives you?",
-          style: {
-            width: "100%",
-            boxSizing: "border-box",
-            border: `${PLAN_BORDER_W}px solid ${NEUTRAL_OUTLINE}`,
-            borderRadius: TILE_RADIUS,
-            background: PAPER,
-            padding: "6px 8px",
-            fontFamily: "inherit",
-            fontSize: 12,
-            lineHeight: 1.5,
-            color: INK_2,
-            outline: "none",
-            resize: "vertical"
-          }
-        })
-      ),
       React.createElement("div", null,
         React.createElement("div", { style: { ...SIDEBAR_SECTION_LABEL, margin: "0 0 4px" } },
           `Weekly target \u2014 you averaged ${row.perWeek} day${row.perWeek === 1 ? "" : "s"} a week`),
@@ -8938,7 +8902,7 @@ function SeasonPillarRow({ row, cat, note, pillarNote, canEdit, goalFor, onNote,
         })
       ),
       React.createElement("div", { style: { fontSize: 11, lineHeight: 1.5, color: FAINT } },
-        "Remove pillars in the Pillars panel.")
+        "Delete pillars in the Pillars panel.")
     )
   );
 }
@@ -9464,7 +9428,7 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote }) {
     openQuote && h(QuotedReflection, { quote: openQuote, cats, onClose: () => setOpenQuote(null) }));
 }
 
-function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, onOpenSettings, onAddIntention, onDelete, onClose, onNote, onPillarPurpose, onPillarTarget, onPillarRename, onRegenerate, busy, error, aiReady, actionsBusy, actionsError, onSuggestActions, onApplyAction, onDismissAction, onEditAction, onRepillarAction, onAddOwnAction, actionsNote, onOpenQuote }) {
+function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, onOpenSettings, onAddIntention, onDelete, onClose, onNote, onPillarTarget, onPillarRename, onRegenerate, busy, error, aiReady, actionsBusy, actionsError, onSuggestActions, onApplyAction, onDismissAction, onEditAction, onRepillarAction, onAddOwnAction, actionsNote, onOpenQuote }) {
   // Earlier versions are kept when a Waypoint is written again. Choosing one
   // shows it in place of the latest, read-only, notes included.
   const [viewing, setViewing] = useState(null);
@@ -9729,9 +9693,8 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
           ))
         ),
 
-        // Straight from the arithmetic, with the person's own purpose beside
-        // it. Deliberately the plainest thing in the reading: two numbers and
-        // what they said they wanted, with nothing drawing a conclusion.
+        // Straight from the arithmetic. Deliberately the plainest thing in the
+        // reading: two numbers, with nothing drawing a conclusion.
         (entry.ledger || []).length > 0 && React.createElement("div", { style: { marginBottom: 24 } },
           React.createElement(SeasonSectionHead, {
             num: "03",
@@ -9756,7 +9719,6 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
               canEdit: canRespond,
               goalFor,
               onNote: text => onNote(`p:${key}`, text),
-              onSetPurpose: text => cat && onPillarPurpose(cat.id, text),
               onSetTarget: v => cat && onPillarTarget(cat.id, v),
               onRename: name => cat && onPillarRename(cat.id, name)
             });
@@ -10960,14 +10922,6 @@ const pillarOps = {
   // target of 6 is a shortfall; "Move is a means to an end, feeling stronger"
   // makes the same season a success interrupted by an injury. Same data,
   // opposite readings, and only the second is true.
-  setPurpose(cats, id, purpose) {
-    // Stored exactly as typed. Trimming here ran on every keystroke, so the
-    // space between two words was stripped the moment it was pressed and the
-    // field became unspaceable. Whitespace is trimmed where the value is
-    // read instead, which is the only place it matters.
-    const raw = String(purpose == null ? "" : purpose);
-    return cats.map(c => c.id === id ? { ...c, purpose: raw.trim() ? raw : undefined } : c);
-  },
   // Gives a pillar the palette colour in `slot`. If another pillar already
   // wears that colour, the two trade, so no two pillars ever share a colour
   // and nothing has to be refused. The choice is a slot, not a hex, so it
@@ -12141,6 +12095,12 @@ function NamePromptDialog({ namePromptVal, setNamePromptVal, onClose, saveUserNa
 }
 
 
+// One row of an open pillar card: hairline above, the setting's name, its
+// value on the right. No icons: the card is too narrow to spare them.
+const PILLAR_CARD_ROW = {
+  display: "flex", alignItems: "center", gap: 10, minHeight: 42, boxSizing: "border-box",
+  borderTop: `1px solid ${HAIRLINE}`, padding: 0, fontSize: 13
+};
 // The Pillars tab of the sidebar: rename, reorder, set weekly targets for and
 // remove the user's own pillars, and add new ones from the library or by name.
 function PillarsPanel({
@@ -12155,6 +12115,9 @@ function PillarsPanel({
   // make it look like a sixth pillar, which is the one thing the row is
   // designed not to be. It also stays out of the count and the stacked band.
   const managedCats = cats.filter(c => !isTend(c.id));
+  // The colour row is the one row in an open card that opens further; it
+  // starts closed every time a card is opened.
+  const [colorOpenId, setColorOpenId] = useState(null);
   const suggLabels = new Set(CAT_SUGGESTIONS.map(s => s.label.toLowerCase()));
   const newSuggestions = [
     ...CAT_SUGGESTIONS,
@@ -12190,18 +12153,16 @@ function PillarsPanel({
     const dropLine = /*#__PURE__*/React.createElement("div", {
       style: { height: 2, background: ACCENT, borderRadius: 1, margin: "0 0 4px" }
     });
-    // A pillar is a name, optionally a why, and optionally a number of days
-    // a week that the why is worth. The last two are genuinely optional and
-    // most will arrive late — at a season, with three months of evidence —
-    // so an unanswered row shows one faint invitation and nothing else. Two
-    // empty fields per row would turn this list into a form, which is the
-    // thing that stops people naming pillars at all.
+    // A pillar is a name and, optionally, a number of days a week. The
+    // purpose field was dropped in v12.2.5: the why behind a pillar turns up
+    // in reflections and Waypoints, grounded in what happened, rather than
+    // in a sentence written once in a settings card. Any purpose already
+    // stored stays in the data, unused.
     const goalVal = getGoal(cat.id);
-    const purposeRaw = String(cat.purpose || "");
-    const purposeText = purposeRaw.trim();
     const isEditing = pillarEditId === cat.id;
-    const hasAnswer = goalVal != null || !!purposeText;
-    const openEditor = () => setPillarEditId(isEditing ? null : cat.id);
+    const hasAnswer = goalVal != null;
+    const colorOpen = isEditing && colorOpenId === cat.id;
+    const openEditor = () => { setColorOpenId(null); setPillarEditId(isEditing ? null : cat.id); };
     return /*#__PURE__*/React.createElement(React.Fragment, {
       key: cat.id
     }, isTarget && dragPos === "above" && dropLine, /*#__PURE__*/React.createElement("div", {
@@ -12264,18 +12225,13 @@ function PillarsPanel({
     onCommit: label => saveCats(pillarOps.rename(cats, cat.id, label)),
     textStyle: { fontSize: 11, color: INK, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.07em" }
   }),
-  // The door to the why and the number, on the name row rather than on a
-  // line of its own. A pillar nobody has answered for is then a single
-  // line with nothing unfinished hanging off it — which is the whole point
-  // of these two fields being optional. The bubble is the app's own mark
-  // for "words go here", and warmer than a gear.
   // A chevron, not a bubble: the bubble means "write a reflection" every
   // other place it appears, and this is a disclosure. It carries the only
-  // signal the collapsed row gives — the pillar's own ink when there is
-  // something behind it, faint when there isn't — and it asks for nothing.
+  // signal the collapsed row gives — the pillar's own ink when a target is
+  // set, faint when not — and it asks for nothing.
   /*#__PURE__*/React.createElement("button", {
     onClick: openEditor,
-    title: isEditing ? "Close" : "Purpose, weekly target and color",
+    title: isEditing ? "Close" : "Weekly target and color",
     "aria-expanded": isEditing ? "true" : "false",
     style: {
       background: "none",
@@ -12300,121 +12256,80 @@ function PillarsPanel({
       transition: "transform 0.15s ease"
     }
   }, /*#__PURE__*/React.createElement("path", { d: "M9 5l7 7-7 7" })))),
-  // What a pillar is for and what it costs in a week, plus the way to
-  // remove it. The name is not in here: it is edited by clicking it on the
-  // row, which is one tap from anywhere and the same gesture an idea takes
-  // in the Ideas panel.
-  //
-  // Purpose and target are named as the rest of the app names them, rather
-  // than in friendlier words that only make sense in this one panel. The
-  // purpose sits above the number so the number reads as serving something.
+  // The open card is Settings rows: icon, the setting's name, and its value
+  // in gray on the right, changed right there.
   isEditing && /*#__PURE__*/React.createElement("div", {
-    style: {
-      marginTop: 9,
-      display: "flex",
-      flexDirection: "column",
-      gap: 9
-    }
+    style: { marginTop: 6, marginBottom: -4 }
   },
-    /*#__PURE__*/React.createElement("div", null,
-      /*#__PURE__*/React.createElement("div", {
-        style: { ...SIDEBAR_SECTION_LABEL, margin: "0 0 4px" }
-      }, "Purpose"),
-      /*#__PURE__*/React.createElement("textarea", {
-        value: purposeRaw,
-        onChange: e => saveCats(pillarOps.setPurpose(cats, cat.id, e.target.value)),
-        rows: 2,
-        // Names the pillar nowhere: it is already the heading of this card,
-        // and every pillar name is a verb, which makes any sentence built
-        // around one read badly.
-        placeholder: "What are you hoping this gives you?",
+    // Weekly target as a pulldown. A plain phrase rather than a picture: the
+    // only ring in the app is the By pillar one, which shows progress.
+    /*#__PURE__*/React.createElement("label", {
+      className: "pillar-target-row",
+      style: { ...PILLAR_CARD_ROW, cursor: "pointer" }
+    }, /*#__PURE__*/React.createElement("span", { style: { flexShrink: 0, color: INK } }, "Weekly target"),
+      /*#__PURE__*/React.createElement("select", {
+        className: "pillar-target",
+        "aria-label": `${cat.label} weekly target`,
+        value: goalVal == null ? "" : String(goalVal),
+        onChange: e => {
+          const v = e.target.value;
+          if (!v) removeGoal(cat.id);
+          else saveGoals({ ...goals, [cat.id]: Number(v) });
+        },
         style: {
-          width: "100%",
-          boxSizing: "border-box",
-          border: `${PLAN_BORDER_W}px solid ${NEUTRAL_OUTLINE}`,
-          borderRadius: TILE_RADIUS,
-          background: PAPER,
-          padding: "6px 8px",
-          fontFamily: "inherit",
-          fontSize: 12,
-          lineHeight: 1.5,
-          color: INK_2,
-          outline: "none",
-          resize: "vertical"
+          flex: 1, minWidth: 0, appearance: "none", WebkitAppearance: "none", border: "none", background: "none",
+          outline: "none", padding: "12px 0", margin: 0, fontFamily: "inherit", fontSize: 13,
+          color: INK_3, cursor: "pointer", textAlign: "right", textAlignLast: "right"
         }
-      })
-    ),
-    // Seven squares, filled up to the number chosen, so the control reads as
-    // an amount rather than seven mutually exclusive options \u2014 four days is
-    // four squares, the same way the week's own mosaic fills. Tapping the
-    // last filled one empties the run, which is how a target was cleared
-    // before this panel existed and is why the row needs no eighth control.
-    /*#__PURE__*/React.createElement("div", null,
-      /*#__PURE__*/React.createElement("div", {
-        style: { ...SIDEBAR_SECTION_LABEL, margin: "0 0 4px" }
-      }, "Weekly target"),
-      /*#__PURE__*/React.createElement("div", {
-        style: { display: "flex", gap: 4 }
-      }, [1, 2, 3, 4, 5, 6, 7].map(v => /*#__PURE__*/React.createElement("button", {
-        key: v,
-        onClick: () => v === goalVal ? removeGoal(cat.id) : saveGoals({ ...goals, [cat.id]: v }),
-        title: v === goalVal
-          ? "Tap again for no weekly target"
-          : `${v} day${v === 1 ? "" : "s"} a week`,
-        style: {
-          flex: 1,
-          height: 24,
-          fontSize: 11,
-          fontWeight: 700,
-          cursor: "pointer",
-          fontFamily: "inherit",
-          ...pillarChip(cat, goalVal != null && v <= goalVal)
-        }
-      }, v)))
-    ),
-    // The palette in claim order, one square per colour. The pillar's own
-    // is ringed; one another pillar wears carries a small dot, and picking
-    // it trades colours between the two.
-    /*#__PURE__*/React.createElement("div", null,
-      /*#__PURE__*/React.createElement("div", {
-        style: { ...SIDEBAR_SECTION_LABEL, margin: "0 0 4px" }
-      }, "Color"),
-      /*#__PURE__*/React.createElement("div", {
-        role: "radiogroup", "aria-label": `${cat.label} color`,
-        style: { display: "grid", gridTemplateColumns: "repeat(12, minmax(0, 1fr))", gap: 4, padding: 2 }
-      }, COLOR_PALETTE.map((p, i) => {
-        const mine = slotForColor(cat.color) === i;
-        const owner = mine ? null : managedCats.find(o => o.id !== cat.id && slotForColor(o.color) === i);
-        return /*#__PURE__*/React.createElement("button", {
-          key: i, role: "radio", "aria-checked": mine,
-          "aria-label": owner ? `Color ${i + 1}, used by ${owner.label}` : `Color ${i + 1}`,
-          title: owner ? `Swap with ${owner.label}` : undefined,
-          onClick: () => saveCats(pillarOps.setColor(cats, cat.id, i)),
-          style: {
-            height: 18, padding: 0, border: "none", borderRadius: 3, cursor: mine ? "default" : "pointer",
-            background: p.color, display: "flex", alignItems: "center", justifyContent: "center",
-            boxShadow: mine ? `0 0 0 1.5px ${TILE_PLAN_FILL}, 0 0 0 3px ${INK_2}` : "none"
-          }
-        }, owner && /*#__PURE__*/React.createElement("span", {
-          "aria-hidden": "true",
-          style: { width: 4, height: 4, borderRadius: "50%", background: hexA(PAPER, 0.9) }
-        }));
-      }))
-    ),
+      },
+        /*#__PURE__*/React.createElement("option", { value: "" }, "None"),
+        [1, 2, 3, 4, 5, 6, 7].map(v => /*#__PURE__*/React.createElement("option", { key: v, value: String(v) },
+          v === 7 ? "Every day" : `${v} day${v === 1 ? "" : "s"}`)))),
+    // Colour: the one row that opens, because twelve swatches won't fit on a
+    // line. The pillar's own is ringed; one another pillar wears carries a
+    // small dot, and picking it trades colours between the two.
     /*#__PURE__*/React.createElement("button", {
+      type: "button",
+      className: "pillar-color-row",
+      "aria-expanded": colorOpen ? "true" : "false",
+      onClick: () => setColorOpenId(colorOpen ? null : cat.id),
+      style: { ...PILLAR_CARD_ROW, width: "100%", border: "none", borderTop: `1px solid ${HAIRLINE}`, background: "none", textAlign: "left", fontFamily: "inherit", color: INK, cursor: "pointer" }
+    }, /*#__PURE__*/React.createElement("span", { style: { flex: 1 } }, "Color"),
+      /*#__PURE__*/React.createElement("span", {
+        "aria-hidden": "true",
+        style: { width: 14, height: 14, borderRadius: 3, background: cat.color, flexShrink: 0 }
+      }),
+      // Opens in place, as the Palette row in Settings does.
+      /*#__PURE__*/React.createElement(DialogIcon, { d: colorOpen ? DIALOG_ICONS.up : DIALOG_ICONS.down, size: 14, color: FAINT, weight: 2 })),
+    colorOpen && /*#__PURE__*/React.createElement("div", {
+      role: "radiogroup", "aria-label": `${cat.label} color`,
+      style: { display: "grid", gridTemplateColumns: "repeat(12, minmax(0, 1fr))", gap: 4, padding: "2px 2px 12px" }
+    }, COLOR_PALETTE.map((p, i) => {
+      const mine = slotForColor(cat.color) === i;
+      const owner = mine ? null : managedCats.find(o => o.id !== cat.id && slotForColor(o.color) === i);
+      return /*#__PURE__*/React.createElement("button", {
+        key: i, role: "radio", "aria-checked": mine,
+        "aria-label": owner ? `Color ${i + 1}, used by ${owner.label}` : `Color ${i + 1}`,
+        title: owner ? `Swap with ${owner.label}` : undefined,
+        onClick: () => saveCats(pillarOps.setColor(cats, cat.id, i)),
+        style: {
+          height: 16, padding: 0, border: "none", borderRadius: 3, cursor: mine ? "default" : "pointer",
+          background: p.color, display: "flex", alignItems: "center", justifyContent: "center",
+          boxShadow: mine ? `0 0 0 1.5px ${TILE_PLAN_FILL}, 0 0 0 3px ${INK_2}` : "none"
+        }
+      }, owner && /*#__PURE__*/React.createElement("span", {
+        "aria-hidden": "true",
+        style: { width: 4, height: 4, borderRadius: "50%", background: hexA(PAPER, 0.9) }
+      }));
+    })),
+    // Delete at the foot of the card, well away from the chevron that closes
+    // it, set apart in red as Start fresh is in Settings. It asks first.
+    /*#__PURE__*/React.createElement("button", {
+      type: "button",
+      className: "pillar-delete",
       onClick: () => deleteCat(cat.id),
-      style: {
-        alignSelf: "flex-start",
-        background: "none",
-        border: "none",
-        padding: "2px 0 0",
-        cursor: "pointer",
-        fontFamily: "inherit",
-        fontSize: 11,
-        color: INK_3,
-        textDecoration: "underline"
-      }
-    }, `Remove ${cat.label}`)
+      style: { ...PILLAR_CARD_ROW, width: "100%", minHeight: 38, gap: 6, border: "none", borderTop: `1px solid ${HAIRLINE}`, background: "none", fontFamily: "inherit", color: DANGER, cursor: "pointer" }
+    }, /*#__PURE__*/React.createElement(TrashIcon, { size: 13, weight: 1.8 }), "Delete pillar")
   )), isTarget && dragPos === "below" && dropLine);
   }),
   newSuggestions.length > 0 && /*#__PURE__*/React.createElement("div", {
@@ -13445,7 +13360,7 @@ function PillarRow({
     // Not editable here any more. Renaming used to be a double-click on this
     // label \u2014 the app's only double-click, where everything else editable in
     // place takes one. It is a single click in the Pillars panel now, beside
-    // the purpose and the target it belongs with. Naming a pillar is a
+    // the target it belongs with. Naming a pillar is a
     // seasonal decision; this row is for looking at a week.
     title: isTendRow ? "The things that clear the way for the rest" : undefined,
     style: {
@@ -15030,11 +14945,14 @@ function Planner() {
       const parts = [];
       if (planned) parts.push("Planned items stay, untagged.");
       if (ownIdeas.length) parts.push(`${ownIdeas.length === 1 ? "Its idea moves" : `Its ${ownIdeas.length} ideas move`} to Tend.`);
-      appConfirm({ title: `Remove ${cat.label}?`, message: parts.join(" "), confirmLabel: "Remove", danger: true })
+      appConfirm({ title: `Delete ${cat.label}?`, message: parts.join(" "), confirmLabel: "Delete", danger: true })
         .then(ok => { if (ok) removeCatNow(id, ownIdeas); });
       return;
     }
-    removeCatNow(id, ownIdeas);
+    // One tap on a bin is easy to make by accident, so even an empty pillar
+    // asks first.
+    appConfirm({ title: `Delete ${cat.label}?`, confirmLabel: "Delete", danger: true })
+      .then(ok => { if (ok) removeCatNow(id, ownIdeas); });
   }
   function removeCatNow(id, ownIdeas) {
     untagPillarEverywhere(id);
@@ -15737,7 +15655,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v12.2.4";
+  const APP_VERSION = "v12.2.7";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
@@ -16036,7 +15954,6 @@ return /*#__PURE__*/React.createElement("div", {
     onEditAction: (item, text) => seasonsStore.setActionState(openSeasonId, item.id, { text }),
     onRepillarAction: (item, patch) => seasonsStore.setActionState(openSeasonId, item.id, patch),
     onAddOwnAction: (pillar, text) => addOwnSeasonAction(openSeasonId, pillar, text),
-    onPillarPurpose: (id, text) => saveCats(pillarOps.setPurpose(cats, id, text)),
     onPillarTarget: (id, v) => saveGoals({ ...goals, [id]: v }),
     onPillarRename: (id, name) => saveCats(pillarOps.rename(cats, id, name)),
     onRegenerate: opts => runSeasonReading(spanFromId(openSeasonId, seasonsStore.get(openSeasonId)), opts)
