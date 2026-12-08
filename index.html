@@ -7938,7 +7938,15 @@ Back each one with up to two quotes from DIFFERENT reflections, ideally differen
 Tag each insight with the pillar or pillars it belongs to, by exact name from PILLARS, or an empty list if none fits. A pillar with no weekly target can appear in an insight when something about it is notable. Do not mention targets.
 
 PILLAR SYNOPSES
-For each pillar listed under THIS WEEK'S PILLARS, one short sentence (at most 15 words) summing up what they checked off for it, so they can see at a glance how that part of the week went. Build it only from that pillar's CHECKED OFF list. Name activities as they wrote them, or a natural short form ("the Baylands" for "Goose Baylands"). For an activity done more than once, put the count as a numeral and × straight after it: "Legs 4×, Tonal 2×". Never put a count on something done once, and never count the pillar as a whole (the reader sees that already). Light interpretation is welcome when the list backs it up ("plus lots of walking", "a full week of people", "all on the weekend"); overstating is not. No feelings unless a reflection states them, no mention of targets, no shortfalls: if a pillar got squeezed, just say what did happen. Nothing checked off: an empty string.
+For each pillar listed under THIS WEEK'S PILLARS (in full swing, got squeezed, and also this week), one short sentence, at most 15 words, that says how that part of the week went — the way a friend who looked at their calendar would put it, not an inventory.
+Lead with a read of the week for that pillar: its rhythm, its spread or its feel — "Out every day", "A full week of people", "All on the weekend", "Mostly on your own", "Quiet until Friday". Then name two to four of the things behind it. Interpretation is required, and welcome when the list backs it up; overstating is not (no "every day" unless it was, no feelings unless a reflection states them).
+Name activities as they wrote them, or a natural short form ("the Baylands" for "Goose Baylands"). Use at most one or two counts, only for the most-repeated things, as a numeral and × ("Legs 4×"); never count something done once, and never count the pillar as a whole. No targets, no shortfalls: if a pillar got squeezed, say what did happen. Built only from that pillar's CHECKED OFF list; nothing checked off: an empty string.
+Good, from a real week:
+Goose: Out every day — Mitchell Park 3×, plus Cuesta, the Baylands and Stulsaft.
+Move: A strong, varied week: Legs 4×, a climb, a dance, plus lots of walking.
+Connect: A full week of people: Drew, Kim, Nan and Marty, and the Stanford class.
+Tor: Saved for the weekend: Stulsaft, dinner with Nan and Marty, yard work.
+Too flat (an inventory, not a read): Legs 4×, Tonal 2×, Climb RKJ, PT, Cuesta Park, Dance.
 
 QUESTIONS
 "how": only if the input includes WHAT THEY SAID THEY WANTED FROM THIS SPAN. Ask how that went, quoting a short phrase of their own words in curly quotes, e.g. How did “two walks with a friend” go? Otherwise "".
@@ -8003,6 +8011,16 @@ function weekPillarDetail(events, p) {
     plannedDays: days.length,
     done: days.filter(ds => byDay[ds].done.length).length
   };
+}
+
+// Pillars with no weekly target that had anything tagged in the week, for
+// "Also this week". Tend isn't a pillar and stays out.
+function weeklyOtherPillars(events, cats, withTarget) {
+  const skip = new Set((withTarget || []).map(p => p.id));
+  return (cats || [])
+    .filter(c => c.id !== UNTAGGED_CAT.id && !isTend(c.id) && !skip.has(c.id))
+    .map(c => ({ id: c.id, label: c.label, cat: c, detail: weekPillarDetail(events, c) }))
+    .filter(p => p.detail.plannedDays > 0);
 }
 
 function parseWeeklyJSON(raw, sources, knownPillars = []) {
@@ -8511,12 +8529,13 @@ async function generateSeasonReading(season, { cats, goals, userName, store, mod
   const weekPillars = weekly ? weeklyPillars(data, cats, goals) : null;
   // The week's pillars as the reader will see them, so the questions can
   // name what got squeezed rather than guess at it.
-  const weekGroups = weekPillars && weekPillars.length
+  const weekOthers = weekly ? weeklyOtherPillars(data.events, cats, weekPillars || []) : [];
+  const weekGroups = weekPillars && (weekPillars.length || weekOthers.length)
     ? `\n\nTHIS WEEK'S PILLARS (days done of the weekly target):\nIN FULL SWING: ${weekPillars.filter(x => x.done >= x.target).map(x => `${x.label} ${x.done}/${x.target}`).join(", ") || "none"}\nGOT SQUEEZED: ${weekPillars.filter(x => x.done < x.target).map(x => {
         const d = weekPillarDetail(data.events, x);
         const missed = d.missed.map(m => `${weekdayName(m.ds)} ${m.items.join(", ")}`).join("; ");
         return `${x.label} ${x.done}/${x.target} (planned on ${d.plannedDays} day${d.plannedDays === 1 ? "" : "s"}${missed ? `; not checked off: ${missed}` : ""})`;
-      }).join(", ") || "none"}\n\nCHECKED OFF, BY PILLAR (activity × times done, Monday first):\n${weekPillars.map(x => {
+      }).join(", ") || "none"}\nALSO THIS WEEK (no weekly target): ${weekOthers.map(x => x.label).join(", ") || "none"}\n\nCHECKED OFF, BY PILLAR (activity × times done, Monday first):\n${weekPillars.concat(weekOthers).map(x => {
         const tally = weekActivityTally(weekPillarDetail(data.events, x).doneDays);
         return `${x.label}: ${tally.map(t => t.n > 1 ? `${t.text} ×${t.n}` : t.text).join(", ") || "nothing"}`;
       }).join("\n")}`
@@ -9427,9 +9446,11 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote }) {
     const detail = weekPillarDetail(events, { id: p.id, label: cat ? cat.label : p.label });
     return { ...p, cat, detail, done: detail.done };
   });
+  const others = weeklyOtherPillars(events, cats, entry.weekPillars || []);
   const groups = [
     { key: "swing", label: "In full swing", items: rows.filter(p => p.done >= p.target) },
-    { key: "squeezed", label: "Got squeezed", items: rows.filter(p => p.done < p.target) }
+    { key: "squeezed", label: "Got squeezed", items: rows.filter(p => p.done < p.target) },
+    { key: "also", label: "Also this week", items: others }
   ].filter(g => g.items.length);
   const standouts = w.standouts || [];
   let n = 0;
@@ -9454,11 +9475,11 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote }) {
       key: p.id, className: "weekly-pillar",
       style: { display: "flex", alignItems: "flex-start", gap: 12, background: SURFACE, border: `1px solid ${HAIRLINE}`, borderRadius: TILE_RADIUS, padding: "10px 12px" }
     },
-      h(PillarRing, {
+      p.target ? h(PillarRing, {
         goal: p.target, done: p.done, planned: 0, size: 32,
         color: p.cat ? p.cat.color : FAINT, deep: p.cat ? catDeep(p.cat) : INK_3,
         title: `${p.cat ? p.cat.label : p.label}: ${p.done} day${p.done === 1 ? "" : "s"} done, of ${p.target} a week`
-      }),
+      }) : null,
       h("div", { style: { minWidth: 0, flex: 1, paddingTop: 1 } },
         h("div", {
           style: { fontSize: 11, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", color: p.cat ? INK : INK_3, marginBottom: 3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }
@@ -9470,7 +9491,10 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote }) {
         squeezed && (d.plannedDays === 0
           ? h("div", { className: "weekly-pillar-planned", style: gray }, "Nothing planned this week")
           : d.plannedDays < p.target && h("div", { className: "weekly-pillar-planned", style: gray }, `Planned on ${d.plannedDays} of ${p.target} days`)),
-        squeezed && missed && h("div", { className: "weekly-pillar-missed", style: gray }, `Not checked off: ${missed}`)));
+        squeezed && missed && h("div", { className: "weekly-pillar-missed", style: gray }, `Not checked off: ${missed}`),
+        // A pillar with no target and nothing checked off still says what
+        // was on the calendar for it.
+        !p.target && !summary && missed && h("div", { className: "weekly-pillar-missed", style: gray }, `Planned: ${missed}`)));
   };
   const question = (key, text, prompt) => h("div", { key, className: `weekly-q-${key}`, style: { marginBottom: 16 } },
     h("div", { style: lead }, text),
@@ -9478,10 +9502,13 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote }) {
   return h("div", { className: "weekly-waypoint" },
     groups.length > 0 && h("div", { style: { marginBottom: 28 } },
       h(SeasonSectionHead, { num: num(), title: "Pillars" }),
-      h("div", { className: "weekly-pillar-groups", style: { display: "grid", gridTemplateColumns: groups.length > 1 ? "repeat(auto-fit, minmax(240px, 1fr))" : "minmax(0, 1fr)", gap: 16, alignItems: "start", maxWidth: groups.length > 1 ? "none" : 300 } },
+      // Each group is a full-width band with its tiles two across, so one
+      // group alone never leaves half the section empty.
+      h("div", { className: "weekly-pillar-groups", style: { display: "flex", flexDirection: "column", gap: 18 } },
         groups.map(g => h("div", { key: g.key, className: `weekly-group-${g.key}`, style: { display: "flex", flexDirection: "column", gap: 8, minWidth: 0 } },
           h("div", { style: label }, g.label),
-          g.items.map(p => tile(p, g.key === "squeezed")))))),
+          h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 8, alignItems: "start" } },
+            g.items.map(p => tile(p, g.key === "squeezed"))))))),
     standouts.length > 0 && h("div", { style: { marginBottom: 28 } },
       h(SeasonSectionHead, { num: num(), title: "Observations" }),
       standouts.map((s, i) => h("div", { key: i, className: `weekly-standout weekly-${s.kind}`, style: { marginBottom: 18 } },
@@ -15745,7 +15772,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v12.8.1";
+  const APP_VERSION = "v12.8.2";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
