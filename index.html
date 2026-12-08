@@ -7931,6 +7931,8 @@ Insights can be good news, hard news or both at once; do not sort or label them.
 
 Each is ONE sentence, at most 30 words, naming the activities concretely ("coffee with Ana and the walk with Sam", not "social time"). Put the most revealing one first.
 
+STAY CLOSE TO THEIR WORDS. An insight claims no more than its quotes and plans show; the reader will hold each sentence up against the quotes beneath it. Use their own vocabulary and their own strength of feeling: if they wrote "reminds me that I don't like board work", say they don't like board work, not that it was "draining". Say "repeatedly", "kept", "always" or "every" only when the evidence shows it more than once. Never add an outcome, a cause, a direction or a comparison they didn't state ("pointed toward a cleaner break", "a depth that casual socializing lacked"). Prefer plain, modest verbs to dramatic ones. When two quotes back one insight, the sentence says only what the two have in common. If a stronger claim tempts you, write the smaller true one instead.
+
 Back each one with up to two quotes from DIFFERENT reflections, ideally different days, so the reader sees the pattern rather than a single moment: their words, copied exactly, trimmed to one sentence each, with that reflection's date. Never invent or paraphrase a quote. No reflection to quote: an empty list.
 
 Tag each insight with the pillar or pillars it belongs to, by exact name from PILLARS, or an empty list if none fits. A pillar with no weekly target can appear in an insight when something about it is notable. Do not mention targets.
@@ -7965,6 +7967,27 @@ function weeklyPillars(data, cats, goals) {
     });
     return { id: c.id, label: c.label, target, done: days.size };
   }).filter(Boolean);
+}
+
+// One pillar's week, day by day: what was done, what was planned and left
+// unchecked, and how many days had anything on them at all. Feeds the
+// activity lines under each pillar in a weekly Waypoint, so "how did the
+// week go?" can be answered from the Waypoint alone.
+function weekPillarDetail(events, p) {
+  const byDay = {};
+  (events || []).forEach(e => {
+    if ((e.pillarIds || []).indexOf(p.id) === -1 && (e.pillars || []).indexOf(p.label) === -1) return;
+    const d = byDay[e.ds] || (byDay[e.ds] = { done: [], open: [] });
+    const list = e.done ? d.done : d.open;
+    if (list.indexOf(e.text) === -1) list.push(e.text);
+  });
+  const days = Object.keys(byDay).sort();
+  return {
+    doneDays: days.filter(ds => byDay[ds].done.length).map(ds => ({ ds, items: byDay[ds].done })),
+    missed: days.filter(ds => byDay[ds].open.length).map(ds => ({ ds, items: byDay[ds].open })),
+    plannedDays: days.length,
+    done: days.filter(ds => byDay[ds].done.length).length
+  };
 }
 
 function parseWeeklyJSON(raw, sources, knownPillars = []) {
@@ -8469,7 +8492,11 @@ async function generateSeasonReading(season, { cats, goals, userName, store, mod
   // The week's pillars as the reader will see them, so the questions can
   // name what got squeezed rather than guess at it.
   const weekGroups = weekPillars && weekPillars.length
-    ? `\n\nTHIS WEEK'S PILLARS (days done of the weekly target):\nIN FULL SWING: ${weekPillars.filter(x => x.done >= x.target).map(x => `${x.label} ${x.done}/${x.target}`).join(", ") || "none"}\nGOT SQUEEZED: ${weekPillars.filter(x => x.done < x.target).map(x => `${x.label} ${x.done}/${x.target}`).join(", ") || "none"}`
+    ? `\n\nTHIS WEEK'S PILLARS (days done of the weekly target):\nIN FULL SWING: ${weekPillars.filter(x => x.done >= x.target).map(x => `${x.label} ${x.done}/${x.target}`).join(", ") || "none"}\nGOT SQUEEZED: ${weekPillars.filter(x => x.done < x.target).map(x => {
+        const d = weekPillarDetail(data.events, x);
+        const missed = d.missed.map(m => `${weekdayName(m.ds)} ${m.items.join(", ")}`).join("; ");
+        return `${x.label} ${x.done}/${x.target} (planned on ${d.plannedDays} day${d.plannedDays === 1 ? "" : "s"}${missed ? `; not checked off: ${missed}` : ""})`;
+      }).join(", ") || "none"}`
     : "";
   const raw = await firebaseGeminiProvider.complete({
     model,
@@ -9367,7 +9394,16 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote }) {
   const lead = { fontSize: 15, lineHeight: 1.6, color: INK, maxWidth: "34em" };
   // Pillars are drawn in today's colours and names, matched by id; a pillar
   // deleted since keeps the name it was written under, in gray.
-  const rows = (entry.weekPillars || []).map(p => ({ ...p, cat: (cats || []).find(c => c.id === p.id) || null }));
+  // What was done is read from the calendar as it is now, not as it was when
+  // the Waypoint was written: things often get checked off a day late, and
+  // the pillars should match the By pillar view. The target stays the one
+  // the week was written against.
+  const events = React.useMemo(() => collectSeasonData({ start: entry.start, end: entry.end }, cats).events, [entry.start, entry.end, cats]);
+  const rows = (entry.weekPillars || []).map(p => {
+    const cat = (cats || []).find(c => c.id === p.id) || null;
+    const detail = weekPillarDetail(events, { id: p.id, label: cat ? cat.label : p.label });
+    return { ...p, cat, detail, done: detail.done };
+  });
   const groups = [
     { key: "swing", label: "In full swing", items: rows.filter(p => p.done >= p.target) },
     { key: "squeezed", label: "Got squeezed", items: rows.filter(p => p.done < p.target) }
@@ -9375,28 +9411,51 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote }) {
   const standouts = w.standouts || [];
   let n = 0;
   const num = () => String(++n).padStart(2, "0");
-  const tile = p => h("div", {
-    key: p.id, className: "weekly-pillar",
-    style: { display: "flex", alignItems: "center", gap: 10, background: SURFACE, border: `1px solid ${HAIRLINE}`, borderRadius: TILE_RADIUS, padding: "7px 10px" }
-  },
-    h(PillarRing, {
-      goal: p.target, done: p.done, planned: 0, size: 32,
-      color: p.cat ? p.cat.color : FAINT, deep: p.cat ? catDeep(p.cat) : INK_3,
-      title: `${p.cat ? p.cat.label : p.label}: ${p.done} day${p.done === 1 ? "" : "s"} done, of ${p.target} a week`
-    }),
-    h("span", {
-      style: { fontSize: 11, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", color: p.cat ? INK : INK_3, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }
-    }, p.cat ? p.cat.label : p.label));
+  const dayTag = ds => h("span", { style: { fontSize: 11, color: INK_3, marginRight: 4 } }, weekdayName(ds));
+  // Day by day, in one flowing line: "Mon Legs, Mitchell Park · Tue Climb".
+  const dayFlow = (list, cls) => h("div", { className: cls, style: { fontSize: 13, lineHeight: 1.65, color: INK_2 } },
+    list.map((d, i) => h(React.Fragment, { key: d.ds },
+      i > 0 && h("span", { style: { color: FAINT, margin: "0 6px" } }, "\u00b7"),
+      dayTag(d.ds), d.items.join(", "))));
+  const note = (cls, text) => h("div", { className: cls, style: { fontSize: 13, lineHeight: 1.65, color: INK_3 } }, text);
+  const tile = (p, squeezed) => {
+    const d = p.detail;
+    return h("div", {
+      key: p.id, className: "weekly-pillar",
+      style: { display: "flex", alignItems: "flex-start", gap: 12, background: SURFACE, border: `1px solid ${HAIRLINE}`, borderRadius: TILE_RADIUS, padding: "10px 12px" }
+    },
+      h(PillarRing, {
+        goal: p.target, done: p.done, planned: 0, size: 32,
+        color: p.cat ? p.cat.color : FAINT, deep: p.cat ? catDeep(p.cat) : INK_3,
+        title: `${p.cat ? p.cat.label : p.label}: ${p.done} day${p.done === 1 ? "" : "s"} done, of ${p.target} a week`
+      }),
+      h("div", { style: { minWidth: 0, flex: 1, paddingTop: 1 } },
+        h("div", {
+          style: { fontSize: 11, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", color: p.cat ? INK : INK_3, marginBottom: 3 }
+        }, p.cat ? p.cat.label : p.label),
+        d.doneDays.length > 0 && dayFlow(d.doneDays, "weekly-pillar-done"),
+        // Only where the week fell short: what was left unchecked, and
+        // whether the plan itself had room for the target. Plain gray facts,
+        // no red and no verdict.
+        squeezed && d.missed.length > 0 && h("div", { className: "weekly-pillar-missed", style: { fontSize: 13, lineHeight: 1.65, color: INK_3 } },
+          "Not checked off: ",
+          d.missed.map((m, i) => h(React.Fragment, { key: m.ds },
+            i > 0 && h("span", { style: { color: FAINT, margin: "0 6px" } }, "\u00b7"),
+            dayTag(m.ds), m.items.join(", ")))),
+        squeezed && (d.plannedDays === 0
+          ? note("weekly-pillar-planned", "Nothing planned this week")
+          : d.plannedDays < p.target && note("weekly-pillar-planned", `Planned on ${d.plannedDays} of ${p.target} days`))));
+  };
   const question = (key, text, prompt) => h("div", { key, className: `weekly-q-${key}`, style: { marginBottom: 16 } },
     h("div", { style: lead }, text),
     h(SeasonNote, { value: notes[key] || "", canEdit: canRespond, prompt: prompt || "In a sentence or two…", onSave: t => onNote(key, t) }));
   return h("div", { className: "weekly-waypoint" },
     groups.length > 0 && h("div", { style: { marginBottom: 28 } },
       h(SeasonSectionHead, { num: num(), title: "Pillars" }),
-      h("div", { style: { display: "grid", gridTemplateColumns: groups.length > 1 ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)", gap: 16, maxWidth: groups.length > 1 ? "none" : 300 } },
+      h("div", { style: { display: "flex", flexDirection: "column", gap: 18 } },
         groups.map(g => h("div", { key: g.key, className: `weekly-group-${g.key}`, style: { display: "flex", flexDirection: "column", gap: 8, minWidth: 0 } },
           h("div", { style: label }, g.label),
-          g.items.map(tile))))),
+          g.items.map(p => tile(p, g.key === "squeezed")))))),
     standouts.length > 0 && h("div", { style: { marginBottom: 28 } },
       h(SeasonSectionHead, { num: num(), title: "Observations" }),
       standouts.map((s, i) => h("div", { key: i, className: `weekly-standout weekly-${s.kind}`, style: { marginBottom: 18 } },
@@ -9409,15 +9468,20 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote }) {
             }, pl);
           })),
         h("div", { style: lead }, s.text),
-        // Led by the day of the week: in a look back at one week, "Saturday"
-        // says more than a date. The day is the link to that reflection.
-        (s.quotes || (s.quote ? [s.quote] : [])).map((q, qi) => h("div", { key: qi, className: "weekly-quote", style: { marginTop: qi ? 3 : 6, maxWidth: "38em", fontSize: 13, lineHeight: 1.65 } },
-          q.date && h("button", {
-            type: "button", className: "weekly-quote-date", onClick: () => setOpenQuote(q),
-            title: "See the whole reflection",
-            style: { border: "none", background: "none", padding: 0, marginRight: 6, fontFamily: "inherit", fontSize: 13, fontWeight: 600, color: ACCENT, cursor: "pointer" }
-          }, weekdayName(q.date)),
-          h("span", { style: { color: INK_2, fontStyle: "italic" } }, `\u201c${q.text}\u201d`)))))),
+        // Their words, set in under the observation as its support: the
+        // quote first, the day after it in quiet gray. The whole line opens
+        // the reflection it came from.
+        (() => {
+          const qs = s.quotes || (s.quote ? [s.quote] : []);
+          return qs.length > 0 && h("div", { className: "weekly-quotes", style: { marginTop: 8, paddingLeft: 12, borderLeft: `2px solid ${HAIRLINE}`, maxWidth: "36em" } },
+            qs.map((q, qi) => h("button", {
+              key: qi, type: "button", className: "weekly-quote", onClick: () => setOpenQuote(q),
+              title: "See the whole reflection",
+              style: { display: "block", width: "100%", textAlign: "left", border: "none", background: "none", padding: 0, marginTop: qi ? 4 : 0, fontFamily: "inherit", fontSize: 13, lineHeight: 1.65, cursor: "pointer" }
+            },
+              h("span", { style: { color: INK_2, fontStyle: "italic" } }, `\u201c${q.text}\u201d`),
+              q.date && h("span", { className: "weekly-quote-date", style: { marginLeft: 8, fontSize: 11, color: INK_3, whiteSpace: "nowrap" } }, weekdayName(q.date)))));
+        })()))),
     h("div", { style: { marginBottom: 8 } },
       h(SeasonSectionHead, { num: num(), title: "Your turn" }),
       question("how", w.how || "How did the week go?"),
@@ -15655,7 +15719,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v12.2.7";
+  const APP_VERSION = "v12.7.1";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
