@@ -7938,15 +7938,14 @@ Back each one with up to two quotes from DIFFERENT reflections, ideally differen
 Tag each insight with the pillar or pillars it belongs to, by exact name from PILLARS, or an empty list if none fits. A pillar with no weekly target can appear in an insight when something about it is notable. Do not mention targets.
 
 PILLAR SYNOPSES
-For each pillar listed under THIS WEEK'S PILLARS (in full swing, got squeezed, and also this week), one short sentence, at most 15 words, that says how that part of the week went — the way a friend who looked at their calendar would put it, not an inventory.
-Lead with a read of the week for that pillar: its rhythm, its spread or its feel — "Out every day", "A full week of people", "All on the weekend", "Mostly on your own", "Quiet until Friday". Then name two to four of the things behind it. Interpretation is required, and welcome when the list backs it up; overstating is not (no "every day" unless it was, no feelings unless a reflection states them).
-Name activities as they wrote them, or a natural short form ("the Baylands" for "Goose Baylands"). Use at most one or two counts, only for the most-repeated things, as a numeral and × ("Legs 4×"); never count something done once, and never count the pillar as a whole. No targets, no shortfalls: if a pillar got squeezed, say what did happen. Built only from that pillar's CHECKED OFF list; nothing checked off: an empty string.
-Good, from a real week:
-Goose: Out every day — Mitchell Park 3×, plus Cuesta, the Baylands and Stulsaft.
-Move: A strong, varied week: Legs 4×, a climb, a dance, plus lots of walking.
-Connect: A full week of people: Drew, Kim, Nan and Marty, and the Stanford class.
-Tor: Saved for the weekend: Stulsaft, dinner with Nan and Marty, yard work.
-Too flat (an inventory, not a read): Legs 4×, Tonal 2×, Climb RKJ, PT, Cuesta Park, Dance.
+Write one for EVERY pillar named in WRITE A SYNOPSIS FOR — all of them, including those under ALSO THIS WEEK. Each has two parts:
+"read": REQUIRED. Two to six words giving your read of how that part of the week went — its rhythm, spread or feel, the way a friend glancing at their calendar would sum it up. Never a list of activities, never a count. Examples: "Out every day", "A full week of people", "A strong, varied week", "Saved for the weekend", "Quiet until Friday", "Mostly on your own", "One big push". Interpretation is the point; overstating is not ("every day" only if it was).
+"detail": a few of the things behind it, at most 12 words. Name activities as they wrote them or a natural short form ("the Baylands" for "Goose Baylands"). At most one or two counts, only for the most-repeated things, as a numeral and × ("Legs 4×"); never count something done once. No period at the end.
+No targets, no shortfalls, no feelings unless a reflection states them. Built only from that pillar's CHECKED OFF list; nothing checked off: leave the pillar out.
+From a real week:
+Goose: read "Out every day", detail "Mitchell Park 3×, plus Cuesta, the Baylands and Stulsaft"
+Connect: read "A full week of people", detail "Drew, Kim, Nan and Marty, and the Stanford class"
+Tor: read "Saved for the weekend", detail "Stulsaft, dinner with Nan and Marty, yard work"
 
 QUESTIONS
 "how": only if the input includes WHAT THEY SAID THEY WANTED FROM THIS SPAN. Ask how that went, quoting a short phrase of their own words in curly quotes, e.g. How did “two walks with a friend” go? Otherwise "".
@@ -7963,7 +7962,7 @@ Return JSON only. No markdown fence, no preamble.
   "insights": [ { "text": "one sentence", "pillars": ["<exact pillar name>"], "quotes": [ { "date": "YYYY-MM-DD", "text": "their exact words" } ] } ],
   "how": "question or empty string",
   "noticing": "one question",
-  "pillars": { "<exact pillar name from THIS WEEK'S PILLARS>": "synopsis sentence" }
+  "pillars": { "<exact pillar name>": { "read": "two to six words", "detail": "a few of the things behind it" } }
 }`;
 
 // Days done in the week for each pillar that has a weekly target. Pillars
@@ -8059,8 +8058,16 @@ function parseWeeklyJSON(raw, sources, knownPillars = []) {
     weekly: {
       standouts, how: clean(parsed.how), noticing: clean(parsed.noticing),
       // Keyed by pillar name as written; drawn under that pillar's ring.
+      // { read, detail }: the read is required of the model and drawn first;
+      // an older Waypoint's plain sentence is kept as the detail.
       synopses: Object.fromEntries(Object.entries(parsed.pillars && typeof parsed.pillars === "object" ? parsed.pillars : {})
-        .map(([k, v]) => [clean(k), clean(v)]).filter(([k, v]) => k && v && knownPillars.indexOf(k) !== -1))
+        .map(([k, v]) => {
+          const o = v && typeof v === "object"
+            ? { read: clean(v.read).replace(/[.:;,\u2014-]+$/, ""), detail: clean(v.detail).replace(/\.$/, "") }
+            : { read: "", detail: clean(v) };
+          return [clean(k), o];
+        })
+        .filter(([k, v]) => k && (v.read || v.detail) && knownPillars.indexOf(k) !== -1))
     }
   };
 }
@@ -8535,7 +8542,7 @@ async function generateSeasonReading(season, { cats, goals, userName, store, mod
         const d = weekPillarDetail(data.events, x);
         const missed = d.missed.map(m => `${weekdayName(m.ds)} ${m.items.join(", ")}`).join("; ");
         return `${x.label} ${x.done}/${x.target} (planned on ${d.plannedDays} day${d.plannedDays === 1 ? "" : "s"}${missed ? `; not checked off: ${missed}` : ""})`;
-      }).join(", ") || "none"}\nALSO THIS WEEK (no weekly target): ${weekOthers.map(x => x.label).join(", ") || "none"}\n\nCHECKED OFF, BY PILLAR (activity × times done, Monday first):\n${weekPillars.concat(weekOthers).map(x => {
+      }).join(", ") || "none"}\nALSO THIS WEEK (no weekly target): ${weekOthers.map(x => x.label).join(", ") || "none"}\n\nWRITE A SYNOPSIS FOR: ${weekPillars.concat(weekOthers).filter(x => weekPillarDetail(data.events, x).done > 0).map(x => x.label).join(", ") || "none"}\n\nCHECKED OFF, BY PILLAR (activity × times done, Monday first):\n${weekPillars.concat(weekOthers).map(x => {
         const tally = weekActivityTally(weekPillarDetail(data.events, x).doneDays);
         return `${x.label}: ${tally.map(t => t.n > 1 ? `${t.text} ×${t.n}` : t.text).join(", ") || "nothing"}`;
       }).join("\n")}`
@@ -9461,6 +9468,9 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote }) {
   // skipped, gets the activities themselves, repeats counted.
   const summaryOf = p => {
     const said = synopses[p.label] || (p.cat && synopses[p.cat.label]);
+    if (said && typeof said === "object") return said.read
+      ? h(React.Fragment, null, h("span", { className: "weekly-pillar-read" }, said.read), said.detail ? `: ${said.detail}` : "")
+      : said.detail;
     if (said) return said;
     const tally = weekActivityTally(p.detail.doneDays);
     const shown = tally.slice(0, 4).map(t => t.n > 1 ? `${t.text} ${t.n}\u00d7` : t.text).join(", ");
@@ -15772,7 +15782,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v12.8.2";
+  const APP_VERSION = "v12.8.3";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
