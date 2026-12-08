@@ -7931,11 +7931,14 @@ Insights can be good news, hard news or both at once; do not sort or label them.
 
 Each is ONE sentence, at most 30 words, naming the activities concretely ("coffee with Ana and the walk with Sam", not "social time"). Put the most revealing one first.
 
-STAY CLOSE TO THEIR WORDS. An insight claims no more than its quotes and plans show; the reader will hold each sentence up against the quotes beneath it. Use their own vocabulary and their own strength of feeling: if they wrote "reminds me that I don't like board work", say they don't like board work, not that it was "draining". Say "repeatedly", "kept", "always" or "every" only when the evidence shows it more than once. Never add an outcome, a cause, a direction or a comparison they didn't state ("pointed toward a cleaner break", "a depth that casual socializing lacked"). Prefer plain, modest verbs to dramatic ones. When two quotes back one insight, the sentence says only what the two have in common. If a stronger claim tempts you, write the smaller true one instead.
+INTERPRET, DON'T OVERSTATE. Interpretation is welcome — it is what makes an insight feel human rather than a tally — as long as the week backs it up: seven walks is "lots of walking", six days with people is "a full week of people". Overstating is something else: turning a mild feeling into a strong one (they wrote "reminds me that I don't like board work"; do not call it "draining"), saying "repeatedly", "kept", "always" or "every" about something that happened once, or adding an outcome, a cause, a direction or a comparison they never stated ("pointed toward a cleaner break", "a depth that casual socializing lacked"). Keep their strength of feeling and their vocabulary. When two quotes back one insight, the sentence says what the two have in common.
 
 Back each one with up to two quotes from DIFFERENT reflections, ideally different days, so the reader sees the pattern rather than a single moment: their words, copied exactly, trimmed to one sentence each, with that reflection's date. Never invent or paraphrase a quote. No reflection to quote: an empty list.
 
 Tag each insight with the pillar or pillars it belongs to, by exact name from PILLARS, or an empty list if none fits. A pillar with no weekly target can appear in an insight when something about it is notable. Do not mention targets.
+
+PILLAR SYNOPSES
+For each pillar listed under THIS WEEK'S PILLARS, one short sentence (at most 15 words) summing up what they checked off for it, so they can see at a glance how that part of the week went. Build it only from that pillar's CHECKED OFF list. Name activities as they wrote them, or a natural short form ("the Baylands" for "Goose Baylands"). For an activity done more than once, put the count as a numeral and × straight after it: "Legs 4×, Tonal 2×". Never put a count on something done once, and never count the pillar as a whole (the reader sees that already). Light interpretation is welcome when the list backs it up ("plus lots of walking", "a full week of people", "all on the weekend"); overstating is not. No feelings unless a reflection states them, no mention of targets, no shortfalls: if a pillar got squeezed, just say what did happen. Nothing checked off: an empty string.
 
 QUESTIONS
 "how": only if the input includes WHAT THEY SAID THEY WANTED FROM THIS SPAN. Ask how that went, quoting a short phrase of their own words in curly quotes, e.g. How did “two walks with a friend” go? Otherwise "".
@@ -7951,7 +7954,8 @@ Return JSON only. No markdown fence, no preamble.
   "title": "three to five words naming the week, like a chapter title: plain, specific, sentence case (capitalize only the first word and proper names), no colon, no quotation marks, never the dates",
   "insights": [ { "text": "one sentence", "pillars": ["<exact pillar name>"], "quotes": [ { "date": "YYYY-MM-DD", "text": "their exact words" } ] } ],
   "how": "question or empty string",
-  "noticing": "one question"
+  "noticing": "one question",
+  "pillars": { "<exact pillar name from THIS WEEK'S PILLARS>": "synopsis sentence" }
 }`;
 
 // Days done in the week for each pillar that has a weekly target. Pillars
@@ -7973,6 +7977,17 @@ function weeklyPillars(data, cats, goals) {
 // unchecked, and how many days had anything on them at all. Feeds the
 // activity lines under each pillar in a weekly Waypoint, so "how did the
 // week go?" can be answered from the Waypoint alone.
+// Each activity once, with how many times it was done, in the order first
+// done. "Legs" four times is one entry, n: 4.
+function weekActivityTally(doneDays) {
+  const out = [], at = {};
+  (doneDays || []).forEach(d => d.items.forEach(t => {
+    const k = normActivity(t);
+    if (at[k] != null) out[at[k]].n++;
+    else { at[k] = out.length; out.push({ text: t, n: 1 }); }
+  }));
+  return out;
+}
 function weekPillarDetail(events, p) {
   const byDay = {};
   (events || []).forEach(e => {
@@ -8023,7 +8038,12 @@ function parseWeeklyJSON(raw, sources, knownPillars = []) {
     headline: "",
     sections: [],
     questions: [],
-    weekly: { standouts, how: clean(parsed.how), noticing: clean(parsed.noticing) }
+    weekly: {
+      standouts, how: clean(parsed.how), noticing: clean(parsed.noticing),
+      // Keyed by pillar name as written; drawn under that pillar's ring.
+      synopses: Object.fromEntries(Object.entries(parsed.pillars && typeof parsed.pillars === "object" ? parsed.pillars : {})
+        .map(([k, v]) => [clean(k), clean(v)]).filter(([k, v]) => k && v && knownPillars.indexOf(k) !== -1))
+    }
   };
 }
 
@@ -8496,7 +8516,10 @@ async function generateSeasonReading(season, { cats, goals, userName, store, mod
         const d = weekPillarDetail(data.events, x);
         const missed = d.missed.map(m => `${weekdayName(m.ds)} ${m.items.join(", ")}`).join("; ");
         return `${x.label} ${x.done}/${x.target} (planned on ${d.plannedDays} day${d.plannedDays === 1 ? "" : "s"}${missed ? `; not checked off: ${missed}` : ""})`;
-      }).join(", ") || "none"}`
+      }).join(", ") || "none"}\n\nCHECKED OFF, BY PILLAR (activity × times done, Monday first):\n${weekPillars.map(x => {
+        const tally = weekActivityTally(weekPillarDetail(data.events, x).doneDays);
+        return `${x.label}: ${tally.map(t => t.n > 1 ? `${t.text} ×${t.n}` : t.text).join(", ") || "nothing"}`;
+      }).join("\n")}`
     : "";
   const raw = await firebaseGeminiProvider.complete({
     model,
@@ -9411,15 +9434,22 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote }) {
   const standouts = w.standouts || [];
   let n = 0;
   const num = () => String(++n).padStart(2, "0");
-  const dayTag = ds => h("span", { style: { fontSize: 11, color: INK_3, marginRight: 4 } }, weekdayName(ds));
-  // Day by day, in one flowing line: "Mon Legs, Mitchell Park · Tue Climb".
-  const dayFlow = (list, cls) => h("div", { className: cls, style: { fontSize: 13, lineHeight: 1.65, color: INK_2 } },
-    list.map((d, i) => h(React.Fragment, { key: d.ds },
-      i > 0 && h("span", { style: { color: FAINT, margin: "0 6px" } }, "\u00b7"),
-      dayTag(d.ds), d.items.join(", "))));
-  const note = (cls, text) => h("div", { className: cls, style: { fontSize: 13, lineHeight: 1.65, color: INK_3 } }, text);
+  const synopses = w.synopses || {};
+  // Under each ring: the AI's sentence for the pillar, written with the
+  // Waypoint. A Waypoint written before synopses existed, or a pillar it
+  // skipped, gets the activities themselves, repeats counted.
+  const summaryOf = p => {
+    const said = synopses[p.label] || (p.cat && synopses[p.cat.label]);
+    if (said) return said;
+    const tally = weekActivityTally(p.detail.doneDays);
+    const shown = tally.slice(0, 4).map(t => t.n > 1 ? `${t.text} ${t.n}\u00d7` : t.text).join(", ");
+    return tally.length > 4 ? `${shown} and ${tally.length - 4} more` : shown;
+  };
   const tile = (p, squeezed) => {
     const d = p.detail;
+    const summary = summaryOf(p);
+    const missed = weekActivityTally(d.missed).map(t => t.n > 1 ? `${t.text} ${t.n}\u00d7` : t.text).join(", ");
+    const gray = { fontSize: 13, lineHeight: 1.6, color: INK_3 };
     return h("div", {
       key: p.id, className: "weekly-pillar",
       style: { display: "flex", alignItems: "flex-start", gap: 12, background: SURFACE, border: `1px solid ${HAIRLINE}`, borderRadius: TILE_RADIUS, padding: "10px 12px" }
@@ -9431,20 +9461,16 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote }) {
       }),
       h("div", { style: { minWidth: 0, flex: 1, paddingTop: 1 } },
         h("div", {
-          style: { fontSize: 11, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", color: p.cat ? INK : INK_3, marginBottom: 3 }
+          style: { fontSize: 11, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", color: p.cat ? INK : INK_3, marginBottom: 3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }
         }, p.cat ? p.cat.label : p.label),
-        d.doneDays.length > 0 && dayFlow(d.doneDays, "weekly-pillar-done"),
-        // Only where the week fell short: what was left unchecked, and
-        // whether the plan itself had room for the target. Plain gray facts,
-        // no red and no verdict.
-        squeezed && d.missed.length > 0 && h("div", { className: "weekly-pillar-missed", style: { fontSize: 13, lineHeight: 1.65, color: INK_3 } },
-          "Not checked off: ",
-          d.missed.map((m, i) => h(React.Fragment, { key: m.ds },
-            i > 0 && h("span", { style: { color: FAINT, margin: "0 6px" } }, "\u00b7"),
-            dayTag(m.ds), m.items.join(", ")))),
+        summary && h("div", { className: "weekly-pillar-summary", style: { fontSize: 13, lineHeight: 1.6, color: INK_2 } }, summary),
+        // Squeezed only, counted by the app rather than written by the AI:
+        // whether the plan had room for the target, and what was left
+        // unchecked. Plain gray, no verdict.
         squeezed && (d.plannedDays === 0
-          ? note("weekly-pillar-planned", "Nothing planned this week")
-          : d.plannedDays < p.target && note("weekly-pillar-planned", `Planned on ${d.plannedDays} of ${p.target} days`))));
+          ? h("div", { className: "weekly-pillar-planned", style: gray }, "Nothing planned this week")
+          : d.plannedDays < p.target && h("div", { className: "weekly-pillar-planned", style: gray }, `Planned on ${d.plannedDays} of ${p.target} days`)),
+        squeezed && missed && h("div", { className: "weekly-pillar-missed", style: gray }, `Not checked off: ${missed}`)));
   };
   const question = (key, text, prompt) => h("div", { key, className: `weekly-q-${key}`, style: { marginBottom: 16 } },
     h("div", { style: lead }, text),
@@ -9452,7 +9478,7 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote }) {
   return h("div", { className: "weekly-waypoint" },
     groups.length > 0 && h("div", { style: { marginBottom: 28 } },
       h(SeasonSectionHead, { num: num(), title: "Pillars" }),
-      h("div", { style: { display: "flex", flexDirection: "column", gap: 18 } },
+      h("div", { className: "weekly-pillar-groups", style: { display: "grid", gridTemplateColumns: groups.length > 1 ? "repeat(auto-fit, minmax(240px, 1fr))" : "minmax(0, 1fr)", gap: 16, alignItems: "start", maxWidth: groups.length > 1 ? "none" : 300 } },
         groups.map(g => h("div", { key: g.key, className: `weekly-group-${g.key}`, style: { display: "flex", flexDirection: "column", gap: 8, minWidth: 0 } },
           h("div", { style: label }, g.label),
           g.items.map(p => tile(p, g.key === "squeezed")))))),
@@ -15719,7 +15745,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v12.7.1";
+  const APP_VERSION = "v12.8.1";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
