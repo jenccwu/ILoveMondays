@@ -7880,7 +7880,7 @@ Each entry must rest on at least ${z.min} separate entries from the span. Gather
 
 A claim you can only support with fewer is not a small insight. It is a detail sitting inside a larger pattern you have not found yet — so go and find the larger pattern. If you cannot, drop the claim and write about something else.
 
-The one exception is an EARLY HUNCH: something that rests on very little but could turn out to matter a great deal. Mark it "hunch", cite what there is, and say plainly that it rests on very little so far. At most ${z.hunches} in the whole Waypoint, and none at all if nothing earns it.
+The one exception is an EARLY HUNCH: something that rests on very little but could turn out to matter a great deal. Mark it "hunch", cite what there is, and say so in the sentence itself, plainly and warmly ("Only once so far, but…"): there is no separate label. At most ${z.hunches} in the whole Waypoint, and none at all if nothing earns it.
 
 Dense enough to be worth sitting down with, short enough to finish. Cut anything you are including for completeness rather than because it is interesting.
 
@@ -7893,15 +7893,31 @@ The REFLECTION LEVEL line says how much they wrote. With plenty, work as describ
 LOOKING FORWARD
 Fill "intentions" with up to five things they said they want, plan, or hope to do — copied word for word from their REFLECTIONS or from their notes on the previous Waypoint. Only their own words, only forward-looking ones, never your paraphrase, and never something they have plainly already done. Tag each with the one pillar it belongs to, by exact name, or "" if none fits. If they said nothing forward-looking, return an empty list; do not invent.
 
-If the input includes what they said they wanted from this span (their answer to the last Waypoint's forward question), the "carryover" should say plainly how that went.
+HOW DID IT GO
+If the input includes WHAT THEY SAID THEY WANTED FROM THIS SPAN, set "how" to a question asking how that went, quoting a short phrase of their own words in curly quotes, e.g. How did “more time making than meeting” go? Otherwise "". Do not say how it went yourself: they answer that.
+
+PILLAR SYNOPSES
+Fill "pillarNotes" for every pillar with anything checked off in the span. Each has two parts:
+"read": REQUIRED. Two to six words giving your read of how that part of the span went: its rhythm, arc or feel across the whole span, the way a friend glancing back over their calendar would sum it up. Never a list, never a count. Examples: "The steadiest thing all fall", "Picked up speed in November", "Started strong, then faded", "Comes in waves", "Mostly weekends", "Smaller and closer". Interpretation is the point; overstating is not.
+"detail": a few of the things behind it, at most 12 words, named as they wrote them or a natural short form. A rate only for the most repeated things ("climbing 2× a week", "the Baylands most Sundays"), never a total. No period at the end.
+No targets, no shortfalls, no praise or concern, no feelings unless a reflection states them.
 
 ` + s.slice(b);
   s = swap(s, "one sentence naming the shape of the WHOLE season — what these three months were about, taken together.",
     `${z.headline} naming the shape of the WHOLE span — what it was about, taken together.`);
   s = swap(s, "\"carryover\": \"optional. only if a previous season is supplied: what it claimed, and what actually happened. empty string otherwise\",",
-    `"carryover": "optional, ${z.carry}. only if a previous Waypoint is supplied: what it claimed or what they wanted, and what actually happened. empty string otherwise",
+    `"how": "question or empty string",
   "intentions": [ { "date": "YYYY-MM-DD", "text": "their exact words", "pillar": "<exact pillar name or empty>" } ],`);
   s = swap(s, "  \"headline\": \"", "  \"title\": \"three to five words naming the span, like a chapter title: plain, specific, sentence case (capitalize only the first word and proper names), no colon, no quotation marks, never the dates\",\n  \"headline\": \"");
+  s = swap(s, "\"heading\": \"short, plain, sentence case. When the section holds ONE entry, leave that entry's title empty — a heading and a title stacked on the same paragraph read as two labels for one thing.\",",
+    "\"heading\": \"short, plain, sentence case (for your own organising; not shown)\",");
+  s = swap(s, "{ \"title\": \"short or empty\",\n          \"body\": \"one short paragraph\",",
+    "{ \"title\": \"ONE plain sentence stating the observation, at most 25 words, second person. It is read first and on its own, so it must make sense without the paragraph. Never a heading or a label.\",\n          \"body\": \"two or three sentences backing it up with specifics; do not restate the first sentence\",");
+  {
+    const pa = s.indexOf("  \"pillarNotes\": {"), pb = pa === -1 ? -1 : s.indexOf("\n", pa);
+    if (pa === -1 || pb === -1) throw new Error("waypointSystem: missing pillarNotes");
+    s = s.slice(0, pa) + "  \"pillarNotes\": { \"<exact pillar name>\": { \"read\": \"two to six words\", \"detail\": \"a few of the things behind it\" } }," + s.slice(pb);
+  }
   s = swap(s, "\"questions\": [\"two or three questions this season raises, unanswered\"]",
     `"questions": ["${z.questions.toLowerCase()} this span raises, unanswered"]`);
   s = swap(s, "QUESTIONS\nTwo or three, and they must be ANSWERABLE.",
@@ -7923,6 +7939,9 @@ const WEEKLY_SYSTEM = `You write one weekly Waypoint for a person using a weekly
 
 VOICE
 Warm, plain, specific. Second person, active voice: they are the subject of every sentence about their own week. Short sentences. Name things concretely ("Saturday's pottery class", not "a creative activity"). Optimistic by default, never at the cost of accuracy. No flattery, no advice, no "you should". Never use the words "journey", "embrace", "lean into", "showing up". Use a number only when the number is the point.
+
+SUMMARY
+One sentence, at most 25 words: the shape of the whole week, its two or three main threads taken together. It is the one thing they read if they read nothing else. Interpret rather than list, no numbers, and don't preview the first insight.
 
 INSIGHTS
 Two or three insights: what the week shows when you step back from the individual days — the forest, not the trees. Each should be something they might not have noticed on their own. Look across the week's activities and reflections for what links several of them: a kind of activity that kept filling them up, a kind that kept falling flat, the same thing helping (or getting in the way) on different days. The most valuable insight is often a split inside one kind of thing — some time with people filled them up while other time with people felt like obligation — so name what the good ones had in common and what the flat ones had in common. A single activity earns an insight only when it was clearly the week's high or low point.
@@ -7959,6 +7978,7 @@ OUTPUT
 Return JSON only. No markdown fence, no preamble.
 {
   "title": "three to five words naming the week, like a chapter title: plain, specific, sentence case (capitalize only the first word and proper names), no colon, no quotation marks, never the dates",
+  "summary": "one sentence",
   "insights": [ { "text": "one sentence", "pillars": ["<exact pillar name>"], "quotes": [ { "date": "YYYY-MM-DD", "text": "their exact words" } ] } ],
   "how": "question or empty string",
   "noticing": "one question",
@@ -8052,7 +8072,8 @@ function parseWeeklyJSON(raw, sources, knownPillars = []) {
     .slice(0, 3);
   return {
     title: clean(parsed.title).replace(/["“”]/g, "").replace(/[.:]+$/, "").split(/\s+/).filter(Boolean).slice(0, 7).join(" "),
-    headline: "",
+    // One sentence: the shape of the week, shown first as "The view from here".
+    headline: clean(parsed.summary),
     sections: [],
     questions: [],
     weekly: {
@@ -8060,14 +8081,7 @@ function parseWeeklyJSON(raw, sources, knownPillars = []) {
       // Keyed by pillar name as written; drawn under that pillar's ring.
       // { read, detail }: the read is required of the model and drawn first;
       // an older Waypoint's plain sentence is kept as the detail.
-      synopses: Object.fromEntries(Object.entries(parsed.pillars && typeof parsed.pillars === "object" ? parsed.pillars : {})
-        .map(([k, v]) => {
-          const o = v && typeof v === "object"
-            ? { read: clean(v.read).replace(/[.:;,\u2014-]+$/, ""), detail: clean(v.detail).replace(/\.$/, "") }
-            : { read: "", detail: clean(v) };
-          return [clean(k), o];
-        })
-        .filter(([k, v]) => k && (v.read || v.detail) && knownPillars.indexOf(k) !== -1))
+      synopses: waypointSynopses(parsed.pillars, knownPillars)
     }
   };
 }
@@ -8345,6 +8359,20 @@ function seasonConfidence(entry, min = SEASON_ESTABLISHED_MIN) {
   return n >= min ? "established" : "hunch";
 }
 
+// { read, detail } per pillar from a model's pillar lines. A plain sentence
+// (older Waypoints, or a model that ignored the shape) is kept as the detail.
+function waypointSynopses(obj, knownPillars) {
+  const clean = x => String(x || "").trim();
+  return Object.fromEntries(Object.entries(obj && typeof obj === "object" ? obj : {})
+    .map(([k, v]) => {
+      const o = v && typeof v === "object"
+        ? { read: clean(v.read).replace(/[.:;,\u2014-]+$/, ""), detail: clean(v.detail).replace(/\.$/, "") }
+        : { read: "", detail: clean(v) };
+      return [clean(k), o];
+    })
+    .filter(([k, v]) => k && (v.read || v.detail) && (!knownPillars.length || knownPillars.indexOf(k) !== -1)));
+}
+
 function parseSeasonJSON(raw, knownPillars = [], { min = SEASON_ESTABLISHED_MIN, maxHunches = SEASON_MAX_HUNCHES, sources = null } = {}) {
   let s = String(raw || "").trim();
   s = s.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
@@ -8362,7 +8390,11 @@ function parseSeasonJSON(raw, knownPillars = [], { min = SEASON_ESTABLISHED_MIN,
   // A chapter title for the Waypoints timeline: a few words, no dates.
   parsed.title = String(parsed.title || "").replace(/["“”]/g, "").replace(/[.:]+$/, "").split(/\s+/).filter(Boolean).slice(0, 7).join(" ");
   parsed.carryover = String(parsed.carryover || "");
+  parsed.how = String(parsed.how || "").trim();
   parsed.pillarNotes = parsed.pillarNotes && typeof parsed.pillarNotes === "object" ? parsed.pillarNotes : {};
+  // The pillar lines, in the weekly Waypoint's shape: a read, then the
+  // things behind it. Kept by pillar name, like the weekly synopses.
+  parsed.synopses = waypointSynopses(parsed.pillarNotes, knownPillars);
   // Questions arrive as plain strings; they are objects here so each can hold
   // an answer. They turned out to be the part that draws the longest replies,
   // and they were the one place with nowhere to write.
@@ -8564,7 +8596,7 @@ async function generateSeasonReading(season, { cats, goals, userName, store, mod
     .concat(prevNotes, carried).join("\n");
   const reading = weekly
     ? parseWeeklyJSON(raw, sources, (cats || []).map(c => c.label))
-    : parseSeasonJSON(raw, (cats || []).map(c => c.label), { min: size.min, maxHunches: size.hunches, sources });
+    : { ...parseSeasonJSON(raw, (cats || []).map(c => c.label), { min: size.min, maxHunches: size.hunches, sources }), v: 2 };
   return {
     ledger: weekly ? [] : seasonLedger(signals, cats, goals),
     // A week's pillars are counted here, at the time of writing, like the
@@ -9383,7 +9415,7 @@ function WaypointNudge({ when, busy, onWrite, onHide, compact }) {
 }
 
 // ---------------------------------------------------------------------------
-// WeeklyWaypointBody: 01 Pillars, 02 Stand-outs, 03 Your turn.
+// Helpers for WaypointBody (below): days of the week and quoted reflections.
 // ---------------------------------------------------------------------------
 function weekdayName(ds) {
   return dsToDate(ds).toLocaleDateString("en-US", { weekday: "short" });
@@ -9433,39 +9465,143 @@ function QuotedReflection({ quote, cats, onClose }) {
         ? h(JournalEntry, { entry, readOnly: true, fullText: true, catById, cats, onSave() {}, onDelete() {} })
         : h("div", { style: { padding: "10px 12px 12px", fontSize: 13, lineHeight: 1.6, color: INK } }, quote.text)));
 }
-const WEEKLY_FORWARD_Q = "What would make next week one to look forward to?";
-function WeeklyWaypointBody({ entry, cats, canRespond, onNote }) {
+// ---------------------------------------------------------------------------
+// The Waypoint mark and the summary it sits on. The pin is the Waypoint's
+// sign everywhere (rail, trail, nudge); here it marks the one thing to read
+// if you read nothing else.
+// ---------------------------------------------------------------------------
+function WaypointPin({ size = 26, color = ACCENT }) {
+  const h = React.createElement;
+  return h("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", "aria-hidden": "true", style: { display: "block", flexShrink: 0 } },
+    h("path", { d: "M0.5 22.8 C3.5 23.4 6 20.6 9 20.9 S13.5 22.8 16.5 21.6 S21 17.6 23.5 17", stroke: color, strokeWidth: "2.4", strokeDasharray: "0.1 3.2", strokeLinecap: "round", opacity: "0.5" }),
+    h("path", { fillRule: "evenodd", fill: color, stroke: "none", d: "M12 19.4 C12 19.4 5.6 13.2 5.6 8.7 A6.4 6.4 0 0 1 18.4 8.7 C18.4 13.2 12 19.4 12 19.4Z M12 6.3 A2.4 2.4 0 1 0 12 11.1 A2.4 2.4 0 1 0 12 6.3Z" }));
+}
+function WaypointSummary({ text }) {
+  if (!text) return null;
+  const h = React.createElement;
+  return h("div", {
+    className: "waypoint-summary",
+    style: { background: ACCENT_WASH, borderRadius: TILE_RADIUS, padding: "16px 18px", marginBottom: 26, display: "flex", gap: 12, alignItems: "flex-start" }
+  },
+    h("div", { style: { paddingTop: 1 } }, h(WaypointPin, { size: 26 })),
+    h("div", { style: { minWidth: 0 } },
+      h("div", { style: { fontSize: 10, fontWeight: 600, letterSpacing: "0.1em", textTransform: "uppercase", color: INK_3, marginBottom: 6 } }, "The view from here"),
+      h("div", { style: { fontSize: 15, lineHeight: 1.6, color: INK, maxWidth: "34em" } }, text)));
+}
+
+// A pillar across a span longer than a week: days done per week on average,
+// and how many of its weeks reached the target. The span counts from the
+// first day anything was ever planned, as for readiness. A week counts
+// toward "on target" only when at least four of its days fall in the span,
+// so a sliver of a week at either end can't count against it.
+function spanPillarStats(events, p, span, firstUse) {
+  const from = firstUse && firstUse > span.start ? firstUse : span.start;
+  const weeks = [];
+  for (let w = ymd(mondayOfDate(from)); w <= span.end; w = dsAdd(w, 7)) {
+    const a = w > from ? w : from, b = dsAdd(w, 6) < span.end ? dsAdd(w, 6) : span.end;
+    if (spanDays({ start: a, end: b }) >= 4) weeks.push(w);
+  }
+  const days = {};
+  (events || []).forEach(e => {
+    if (!e.done) return;
+    if ((e.pillarIds || []).indexOf(p.id) === -1 && (e.pillars || []).indexOf(p.label) === -1) return;
+    const w = ymd(mondayOfDate(e.ds));
+    (days[w] || (days[w] = new Set())).add(e.ds);
+  });
+  const n = Math.max(1, weeks.length);
+  const total = Object.keys(days).reduce((a, k) => a + days[k].size, 0);
+  const met = p.target ? weeks.filter(w => (days[w] ? days[w].size : 0) >= p.target).length : 0;
+  const perWeek = total / Math.max(1, spanDays({ start: from, end: span.end }) / 7);
+  return { weeks: n, avg: Math.round(perWeek * 10) / 10, met, total };
+}
+
+// Tapping a pillar's ring in a Waypoint: the same weekly-target pulldown as
+// the Pillars sidebar, over the Waypoint, so you set it with the evidence in
+// front of you and keep your place.
+function PillarTargetPopup({ cat, value, note, onSet, onClose }) {
+  const h = React.createElement;
+  useEffect(() => {
+    const k = e => { if (e.key === "Escape") { e.stopImmediatePropagation(); onClose(); } };
+    window.addEventListener("keydown", k, true);
+    return () => window.removeEventListener("keydown", k, true);
+  }, []);
+  return h("div", {
+    className: "pillar-target-popup", onClick: onClose,
+    style: { ...MODAL_OVERLAY, zIndex: 1300, background: "rgba(0,0,0,0.18)" }
+  },
+    h("div", {
+      role: "dialog", "aria-label": `${cat.label} weekly target`, onClick: e => e.stopPropagation(),
+      style: { background: SURFACE, borderRadius: 10, border: `1px solid ${HAIRLINE}`, boxShadow: "0 8px 28px rgba(0,0,0,0.14)", padding: "12px 14px", width: "100%", maxWidth: 260 }
+    },
+      h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 } },
+        h("span", { style: { fontSize: 11, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", color: INK } }, cat.label),
+        h("button", { type: "button", "aria-label": "Close", onClick: onClose, style: { border: "none", background: "none", padding: 0, fontSize: 16, lineHeight: 1, color: INK_3, cursor: "pointer" } }, "×")),
+      h("label", { style: { display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: INK, cursor: "pointer" } },
+        h("span", { style: { flexShrink: 0 } }, "Weekly target"),
+        h("select", {
+          className: "pillar-target-popup-select",
+          "aria-label": `${cat.label} weekly target`,
+          value: value == null ? "" : String(value),
+          onChange: e => { const v = e.target.value; onSet(v ? Number(v) : null); },
+          style: {
+            flex: 1, minWidth: 0, appearance: "none", WebkitAppearance: "none", border: "none", background: "none",
+            outline: "none", padding: "8px 0", margin: 0, fontFamily: "inherit", fontSize: 13,
+            color: INK_3, cursor: "pointer", textAlign: "right", textAlignLast: "right"
+          }
+        },
+          h("option", { value: "" }, "None"),
+          [1, 2, 3, 4, 5, 6, 7].map(v => h("option", { key: v, value: String(v) }, v === 7 ? "Every day" : `${v} day${v === 1 ? "" : "s"}`)))),
+      note && h("div", { style: { fontSize: 11, color: INK_3, marginTop: 2 } }, note)));
+}
+
+// ---------------------------------------------------------------------------
+// WaypointBody: every Waypoint written since v12.9 has the same three parts,
+// whatever its length — 01 Pillars, 02 Observations, 03 Your turn — under
+// "The view from here". A week is the quick version; a month, quarter or
+// year goes deeper in the same places: numbers on each pillar, a paragraph
+// and a place to answer under each observation, more questions, and your
+// own intentions under the forward question.
+// ---------------------------------------------------------------------------
+const WAYPOINT_UNIT = { week: "week", month: "month", quarter: "quarter", year: "year" };
+function WaypointBody({ entry, cats, canRespond, onNote, onAddIntention, goalFor, onPillarTarget }) {
   const h = React.createElement;
   const [openQuote, setOpenQuote] = useState(null);
-  const w = (entry.reading || {}).weekly || {};
+  const [targetFor, setTargetFor] = useState(null);
+  const [moreOpen, setMoreOpen] = useState({});
+  const r = entry.reading || {};
+  const weekly = Boolean(r.weekly);
+  const w = r.weekly || {};
+  const unit = weekly ? "week" : (WAYPOINT_UNIT[spanClass(entry)] || "span");
   const notes = entry.notes || {};
+  const applied = entry.applied || {};
   const label = { fontSize: 10, fontWeight: 600, letterSpacing: "0.1em", textTransform: "uppercase", color: INK_3 };
   const lead = { fontSize: 15, lineHeight: 1.6, color: INK, maxWidth: "34em" };
-  // Pillars are drawn in today's colours and names, matched by id; a pillar
-  // deleted since keeps the name it was written under, in gray.
-  // What was done is read from the calendar as it is now, not as it was when
-  // the Waypoint was written: things often get checked off a day late, and
-  // the pillars should match the By pillar view. The target stays the one
-  // the week was written against.
+  // What was done is read from the calendar as it is now (things often get
+  // checked off late, and this should match the By pillar view); the targets
+  // are the ones the Waypoint was written against.
   const events = React.useMemo(() => collectSeasonData({ start: entry.start, end: entry.end }, cats).events, [entry.start, entry.end, cats]);
-  const rows = (entry.weekPillars || []).map(p => {
-    const cat = (cats || []).find(c => c.id === p.id) || null;
-    const detail = weekPillarDetail(events, { id: p.id, label: cat ? cat.label : p.label });
-    return { ...p, cat, detail, done: detail.done };
+  const firstUse = React.useMemo(() => (weekly ? null : firstPlannedDay()), [weekly]);
+  const synopses = (weekly ? w.synopses : r.synopses) || {};
+  const targetRows = weekly
+    ? (entry.weekPillars || [])
+    : (entry.ledger || []).filter(x => x.target != null && Number(x.target) > 0).map(x => ({ id: x.id, label: x.pillar, target: Number(x.target) }));
+  const rows = targetRows.map(p => {
+    const cat = (cats || []).find(c => (p.id ? c.id === p.id : c.label === p.label)) || null;
+    const ref = { id: p.id, label: cat ? cat.label : p.label, target: p.target };
+    const detail = weekPillarDetail(events, ref);
+    if (weekly) return { ...p, cat, detail, done: detail.done, on: detail.done >= p.target };
+    // In full swing over a longer span: the target met in at least half its weeks.
+    const stats = spanPillarStats(events, ref, entry, firstUse);
+    return { ...p, cat, detail, stats, done: Math.min(p.target, Math.round(stats.avg)), on: stats.met * 2 >= stats.weeks };
   });
-  const others = weeklyOtherPillars(events, cats, entry.weekPillars || []);
+  const others = weeklyOtherPillars(events, cats, rows);
   const groups = [
-    { key: "swing", label: "In full swing", items: rows.filter(p => p.done >= p.target) },
-    { key: "squeezed", label: "Got squeezed", items: rows.filter(p => p.done < p.target) },
-    { key: "also", label: "Also this week", items: others }
+    { key: "swing", label: "In full swing", items: rows.filter(p => p.on) },
+    { key: "squeezed", label: "Got squeezed", items: rows.filter(p => !p.on) },
+    { key: "also", label: `Also this ${unit}`, items: others }
   ].filter(g => g.items.length);
-  const standouts = w.standouts || [];
   let n = 0;
   const num = () => String(++n).padStart(2, "0");
-  const synopses = w.synopses || {};
-  // Under each ring: the AI's sentence for the pillar, written with the
-  // Waypoint. A Waypoint written before synopses existed, or a pillar it
-  // skipped, gets the activities themselves, repeats counted.
   const summaryOf = p => {
     const said = synopses[p.label] || (p.cat && synopses[p.cat.label]);
     if (said && typeof said === "object") return said.read
@@ -9473,43 +9609,116 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote }) {
       : said.detail;
     if (said) return said;
     const tally = weekActivityTally(p.detail.doneDays);
-    const shown = tally.slice(0, 4).map(t => t.n > 1 ? `${t.text} ${t.n}\u00d7` : t.text).join(", ");
+    const shown = tally.slice(0, 4).map(t => (t.n > 1 ? `${t.text} ${t.n}×` : t.text)).join(", ");
     return tally.length > 4 ? `${shown} and ${tally.length - 4} more` : shown;
   };
   const tile = (p, squeezed) => {
     const d = p.detail;
     const summary = summaryOf(p);
-    const missed = weekActivityTally(d.missed).map(t => t.n > 1 ? `${t.text} ${t.n}\u00d7` : t.text).join(", ");
+    const missed = weekActivityTally(d.missed).map(t => (t.n > 1 ? `${t.text} ${t.n}×` : t.text)).join(", ");
     const gray = { fontSize: 13, lineHeight: 1.6, color: INK_3 };
+    const name = p.cat ? p.cat.label : p.label;
+    const ringEl = p.target ? h(PillarRing, {
+      goal: p.target, done: p.done, planned: 0, size: 32,
+      color: p.cat ? p.cat.color : FAINT, deep: p.cat ? catDeep(p.cat) : INK_3,
+      title: weekly
+        ? `${name}: ${p.done} day${p.done === 1 ? "" : "s"} done, of ${p.target} a week`
+        : `${name}: ${p.stats.avg} days a week on average, of ${p.target}`
+    }) : null;
+    const settable = ringEl && canRespond && p.cat && onPillarTarget;
     return h("div", {
-      key: p.id, className: "weekly-pillar",
+      key: p.id || p.label, className: "weekly-pillar",
       style: { display: "flex", alignItems: "flex-start", gap: 12, background: SURFACE, border: `1px solid ${HAIRLINE}`, borderRadius: TILE_RADIUS, padding: "10px 12px" }
     },
-      p.target ? h(PillarRing, {
-        goal: p.target, done: p.done, planned: 0, size: 32,
-        color: p.cat ? p.cat.color : FAINT, deep: p.cat ? catDeep(p.cat) : INK_3,
-        title: `${p.cat ? p.cat.label : p.label}: ${p.done} day${p.done === 1 ? "" : "s"} done, of ${p.target} a week`
-      }) : null,
+      settable
+        ? h("button", {
+            type: "button", className: "pillar-ring-target", title: "Set weekly target",
+            "aria-label": `${name}: set weekly target`,
+            onClick: () => setTargetFor(p),
+            style: { border: "none", background: "none", padding: 0, margin: 0, cursor: "pointer", borderRadius: "50%", flexShrink: 0 }
+          }, ringEl)
+        : ringEl,
       h("div", { style: { minWidth: 0, flex: 1, paddingTop: 1 } },
         h("div", {
           style: { fontSize: 11, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", color: p.cat ? INK : INK_3, marginBottom: 3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }
-        }, p.cat ? p.cat.label : p.label),
+        }, name),
+        // Longer spans only: the numbers, one quiet line under the name.
+        p.stats && h("div", { className: "waypoint-pillar-numbers", style: { fontSize: 11, lineHeight: 1.4, color: INK_3, margin: "-1px 0 4px" } },
+          `${p.stats.avg} days on avg · ${p.stats.met} of ${p.stats.weeks} wks on target`),
         summary && h("div", { className: "weekly-pillar-summary", style: { fontSize: 13, lineHeight: 1.6, color: INK_2 } }, summary),
-        // Squeezed only, counted by the app rather than written by the AI:
-        // whether the plan had room for the target, and what was left
-        // unchecked. Plain gray, no verdict.
-        squeezed && (d.plannedDays === 0
+        // A week that got squeezed: whether the plan had room for the target,
+        // and what was left unchecked. Counted by the app, plain gray.
+        weekly && squeezed && (d.plannedDays === 0
           ? h("div", { className: "weekly-pillar-planned", style: gray }, "Nothing planned this week")
           : d.plannedDays < p.target && h("div", { className: "weekly-pillar-planned", style: gray }, `Planned on ${d.plannedDays} of ${p.target} days`)),
-        squeezed && missed && h("div", { className: "weekly-pillar-missed", style: gray }, `Not checked off: ${missed}`),
-        // A pillar with no target and nothing checked off still says what
-        // was on the calendar for it.
+        weekly && squeezed && missed && h("div", { className: "weekly-pillar-missed", style: gray }, `Not checked off: ${missed}`),
         !p.target && !summary && missed && h("div", { className: "weekly-pillar-missed", style: gray }, `Planned: ${missed}`)));
   };
-  const question = (key, text, prompt) => h("div", { key, className: `weekly-q-${key}`, style: { marginBottom: 16 } },
+  // Observations, one shape for every span: a sentence, (longer spans) a
+  // short paragraph, then their own words under it.
+  const observations = weekly
+    ? (w.standouts || []).map(s => ({ pillars: s.pillars || [], lead: s.text, body: "", quotes: s.quotes || (s.quote ? [s.quote] : []), key: null }))
+    : [].concat(...(r.sections || []).map((sec, si) => (sec.entries || []).map((e, ei) => {
+        const title = e.title || ((sec.entries || []).length === 1 ? sec.heading || "" : "");
+        return {
+          pillars: e.pillars || [],
+          lead: title || e.body || "",
+          body: title ? e.body || "" : "",
+          quotes: seasonEvidenceOrdered(e.evidence || []),
+          key: `${si}:${ei}`
+        };
+      })));
+  const quoteDay = q => (q.date ? (weekly ? weekdayName(q.date) : fmtShortDate(q.date)) : "");
+  const quoteList = (qs, i) => {
+    if (!qs.length) return null;
+    const open = moreOpen[i];
+    const shown = open ? qs : qs.slice(0, 2);
+    return h("div", { className: "weekly-quotes", style: { marginTop: 8, paddingLeft: 12, borderLeft: `2px solid ${HAIRLINE}`, maxWidth: "36em" } },
+      shown.map((q, qi) => h("button", {
+        key: qi, type: "button", className: "weekly-quote", onClick: () => setOpenQuote(q),
+        title: "See the whole reflection",
+        style: { display: "block", width: "100%", textAlign: "left", border: "none", background: "none", padding: 0, marginTop: qi ? 4 : 0, fontFamily: "inherit", fontSize: 13, lineHeight: 1.65, cursor: "pointer" }
+      },
+        h("span", { style: { color: INK_2, fontStyle: "italic" } }, `“${String(q.text || "").trim()}”`),
+        q.date && h("span", { className: "weekly-quote-date", style: { marginLeft: 8, fontSize: 11, color: INK_3, whiteSpace: "nowrap" } }, quoteDay(q)))),
+      qs.length > 2 && h("button", {
+        type: "button", className: "waypoint-quotes-more",
+        onClick: () => setMoreOpen(m => ({ ...m, [i]: !m[i] })),
+        style: { marginTop: 6, background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 12, fontWeight: 600, color: ACCENT, cursor: "pointer" }
+      }, open ? "Show less" : `${qs.length - 2} more`));
+  };
+  const chips = pls => pls.length > 0 && h("div", { style: { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: 6 } },
+    pls.map(pl => {
+      const cat = (cats || []).find(c => c.label === pl);
+      return h("span", {
+        key: pl, className: "weekly-standout-pillar",
+        style: { fontSize: 10, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", padding: "2px 7px", borderRadius: 3, whiteSpace: "nowrap", color: cat ? ON_DARK : INK_3, background: cat ? catDeep(cat) : WASH }
+      }, pl);
+    }));
+  const question = (key, text, prompt, above) => h("div", { key, className: `weekly-q-${key.replace(/[^a-z0-9]/gi, "")}`, style: { marginBottom: 18 } },
+    above && h("div", { style: { ...label, marginBottom: 6 } }, above),
     h("div", { style: lead }, text),
     h(SeasonNote, { value: notes[key] || "", canEdit: canRespond, prompt: prompt || "In a sentence or two…", onSave: t => onNote(key, t) }));
-  return h("div", { className: "weekly-waypoint" },
+  const intentions = weekly ? [] : (r.intentions || []);
+  const addIdea = (it, i) => {
+    if (!canRespond) return null;
+    const done = applied[`intent:${i}`];
+    if (done) return h("span", { style: { marginLeft: 8, fontSize: 11, color: INK_3, whiteSpace: "nowrap" } }, `Added to ${done === true ? "ideas" : `${done} ideas`}`);
+    const cat = (cats || []).find(c => c.label === it.pillar);
+    const linkStyle = { marginLeft: 8, border: "none", background: "none", padding: 0, fontFamily: "inherit", fontSize: 11, fontWeight: 600, color: ACCENT, cursor: "pointer", whiteSpace: "nowrap" };
+    return cat
+      ? h("button", { type: "button", className: "waypoint-add-idea", onClick: () => onAddIntention(i, it, cat), style: linkStyle }, `+ ${cat.label} ideas`)
+      : h("select", {
+          className: "waypoint-add-idea-pick", "aria-label": "Add to a pillar's ideas", value: "",
+          onChange: e => { const c = (cats || []).find(x => x.id === e.target.value); if (c) onAddIntention(i, it, c); },
+          style: { ...linkStyle, appearance: "none", WebkitAppearance: "none" }
+        },
+          h("option", { value: "" }, "+ Ideas…"),
+          (cats || []).filter(c => c.id !== UNTAGGED_CAT.id).map(c => h("option", { key: c.id, value: c.id }, c.label)));
+  };
+  const target = targetFor && targetFor.cat;
+  return h("div", { className: weekly ? "weekly-waypoint" : "waypoint-aligned" },
+    h(WaypointSummary, { text: r.headline }),
     groups.length > 0 && h("div", { style: { marginBottom: 28 } },
       h(SeasonSectionHead, { num: num(), title: "Pillars" }),
       // Each group is a full-width band with its tiles two across, so one
@@ -9519,40 +9728,39 @@ function WeeklyWaypointBody({ entry, cats, canRespond, onNote }) {
           h("div", { style: label }, g.label),
           h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 8, alignItems: "start" } },
             g.items.map(p => tile(p, g.key === "squeezed"))))))),
-    standouts.length > 0 && h("div", { style: { marginBottom: 28 } },
+    observations.length > 0 && h("div", { style: { marginBottom: 28 } },
       h(SeasonSectionHead, { num: num(), title: "Observations" }),
-      standouts.map((s, i) => h("div", { key: i, className: `weekly-standout weekly-${s.kind}`, style: { marginBottom: 18 } },
-        (s.pillars || []).length > 0 && h("div", { style: { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: 6 } },
-          (s.pillars || []).map(pl => {
-            const cat = (cats || []).find(c => c.label === pl);
-            return h("span", {
-              key: pl, className: "weekly-standout-pillar",
-              style: { fontSize: 10, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", padding: "2px 7px", borderRadius: 3, whiteSpace: "nowrap", color: cat ? ON_DARK : INK_3, background: cat ? catDeep(cat) : WASH }
-            }, pl);
-          })),
-        h("div", { style: lead }, s.text),
-        // Their words, set in under the observation as its support: the
-        // quote first, the day after it in quiet gray. The whole line opens
-        // the reflection it came from.
-        (() => {
-          const qs = s.quotes || (s.quote ? [s.quote] : []);
-          return qs.length > 0 && h("div", { className: "weekly-quotes", style: { marginTop: 8, paddingLeft: 12, borderLeft: `2px solid ${HAIRLINE}`, maxWidth: "36em" } },
-            qs.map((q, qi) => h("button", {
-              key: qi, type: "button", className: "weekly-quote", onClick: () => setOpenQuote(q),
-              title: "See the whole reflection",
-              style: { display: "block", width: "100%", textAlign: "left", border: "none", background: "none", padding: 0, marginTop: qi ? 4 : 0, fontFamily: "inherit", fontSize: 13, lineHeight: 1.65, cursor: "pointer" }
-            },
-              h("span", { style: { color: INK_2, fontStyle: "italic" } }, `\u201c${q.text}\u201d`),
-              q.date && h("span", { className: "weekly-quote-date", style: { marginLeft: 8, fontSize: 11, color: INK_3, whiteSpace: "nowrap" } }, weekdayName(q.date)))));
-        })()))),
+      observations.map((o, i) => h("div", { key: i, className: "weekly-standout weekly-insight waypoint-observation", style: { marginBottom: 22 } },
+        chips(o.pillars),
+        h("div", { style: lead }, o.lead),
+        o.body && h("div", { style: { fontSize: 13, lineHeight: 1.68, color: INK_2, maxWidth: "38em", marginTop: 4 } }, o.body),
+        quoteList(o.quotes, i),
+        o.key && h(SeasonNote, { value: notes[o.key] || "", canEdit: canRespond, prompt: "How does this land?", onSave: t => onNote(o.key, t) })))),
     h("div", { style: { marginBottom: 8 } },
       h(SeasonSectionHead, { num: num(), title: "Your turn" }),
-      question("how", w.how || "How did the week go?"),
-      w.noticing && question("notice", w.noticing, "Thoughts?"),
-      // Answered here, read back by next week's Waypoint as what this week
-      // wanted, and asked about in its "how".
-      question("fwd", WEEKLY_FORWARD_Q)),
-    openQuote && h(QuotedReflection, { quote: openQuote, cats, onClose: () => setOpenQuote(null) }));
+      weekly
+        ? [question("how", w.how || "How did the week go?"), w.noticing && question("notice", w.noticing, "Thoughts?")]
+        : [question("how", r.how || `How did the ${unit} go?`),
+            (r.questions || []).map((q, i) => question(`q:${i}`, typeof q === "string" ? q : q.text, "Thoughts?", i === 0 ? "Worth asking" : null))],
+      // Answered here, and read back by the next Waypoint of this length as
+      // what this one wanted. Longer spans hand back their own intentions
+      // under it, as support, like the quotes under an observation.
+      h("div", { className: "weekly-q-fwd waypoint-forward", style: { marginBottom: 18 } },
+        h("div", { style: lead }, `What would make next ${unit} one to look forward to?`),
+        intentions.length > 0 && h("div", { className: "waypoint-intentions", style: { marginTop: 8, paddingLeft: 12, borderLeft: `2px solid ${HAIRLINE}`, maxWidth: "36em" } },
+          intentions.map((it, i) => h("div", { key: i, className: "waypoint-intention", style: { marginTop: i ? 6 : 0, fontSize: 13, lineHeight: 1.65 } },
+            h("span", { style: { color: INK_2, fontStyle: "italic" } }, `“${it.text}”`),
+            it.date && h("span", { style: { marginLeft: 8, fontSize: 11, color: INK_3, whiteSpace: "nowrap" } }, fmtShortDate(it.date)),
+            addIdea(it, i)))),
+        h(SeasonNote, { value: notes.fwd || "", canEdit: canRespond, prompt: "In a sentence or two…", onSave: t => onNote("fwd", t) }))),
+    openQuote && h(QuotedReflection, { quote: openQuote, cats, onClose: () => setOpenQuote(null) }),
+    target && h(PillarTargetPopup, {
+      cat: target,
+      value: goalFor ? goalFor(target.id) : targetFor.target,
+      note: targetFor.stats ? `You averaged ${targetFor.stats.avg} days a week` : `${targetFor.done} day${targetFor.done === 1 ? "" : "s"} this week`,
+      onSet: v => onPillarTarget(target.id, v),
+      onClose: () => setTargetFor(null)
+    }));
 }
 
 function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, onOpenSettings, onAddIntention, onDelete, onClose, onNote, onPillarTarget, onPillarRename, onRegenerate, busy, error, aiReady, actionsBusy, actionsError, onSuggestActions, onApplyAction, onDismissAction, onEditAction, onRepillarAction, onAddOwnAction, actionsNote, onOpenQuote }) {
@@ -9568,6 +9776,9 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
   const bodyRef = useRef(null);
   useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = 0; }, [viewing]);
   const r = entry.reading || {};
+  // Weekly Waypoints, and longer ones written since v12.9, share one shape.
+  // Longer ones written before keep the layout they were written in.
+  const aligned = Boolean(r.weekly) || r.v === 2;
   // A sneak peek is a draft of a season that hasn't happened yet. It is drained
   // of colour and of every place to write back: answering an insight is the
   // most valuable thing anyone does in here, and an answer written against a
@@ -9612,9 +9823,6 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
         // The season's name carries the page, with the deep band the rest of the
         // app uses to mark something that has been lived rather than planned.
         React.createElement("div", { style: { display: "flex", gap: 13, minWidth: 0 } },
-          React.createElement("div", {
-            style: { width: 4, borderRadius: 2, background: ACCENT, flexShrink: 0, alignSelf: "stretch" }
-          }),
           React.createElement("div", { style: { minWidth: 0 } },
             React.createElement("div", {
               style: { fontSize: 10, fontWeight: 600, letterSpacing: "0.1em", textTransform: "uppercase", color: INK_3, marginBottom: 4 }
@@ -9672,43 +9880,29 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
             : "Read early, from part of a span. ",
           "Reflections open when the span ends."),
 
-        r.weekly && React.createElement(WeeklyWaypointBody, { entry, cats, canRespond, onNote }),
+        aligned && React.createElement(WaypointBody, { entry, cats, canRespond, onNote, onAddIntention, goalFor, onPillarTarget }),
 
         // The season in a few sentences, tinted and banded so it reads as the
         // one thing to stop on. Warmer and larger than the body, still unbolded
         // so a whole paragraph of it stays easy on the eye.
-        r.headline && React.createElement("div", {
-          style: {
-            background: WASH,
-            borderRadius: TILE_RADIUS,
-            padding: "16px 18px",
-            marginBottom: 22
-          }
-        },
-          React.createElement("div", {
-            style: { fontSize: 10, fontWeight: 600, letterSpacing: "0.1em", textTransform: "uppercase", color: INK_3, marginBottom: 7 }
-          }, "Briefly"),
-          React.createElement("div", {
-            style: { fontSize: 15, fontWeight: 400, color: INK, lineHeight: 1.6, maxWidth: "34em" }
-          }, r.headline)
-        ),
+        !aligned && React.createElement(WaypointSummary, { text: r.headline }),
 
         // Two sentences of context, not a second summary. Left unfilled so the
         // tinted block above it stays the only thing on the page asking to be
         // stopped on.
-        r.carryover && React.createElement("div", { style: { marginBottom: 24 } },
+        !aligned && r.carryover && React.createElement("div", { style: { marginBottom: 24 } },
           React.createElement("div", { style: { ...SIDEBAR_SECTION_LABEL, margin: "0 0 5px" } }, "Since your last Waypoint"),
           React.createElement("div", {
             style: { fontSize: 13, lineHeight: 1.65, color: INK_2, maxWidth: "38em" }
           }, r.carryover)
         ),
 
-        (r.sections || []).length > 0 && React.createElement(SeasonSectionHead, {
+        !aligned && (r.sections || []).length > 0 && React.createElement(SeasonSectionHead, {
           num: "01",
           title: "Looking back"
         }),
 
-        (r.sections || []).map((sec, si) => React.createElement("div", {
+        !aligned && (r.sections || []).map((sec, si) => React.createElement("div", {
           key: si,
           style: { marginBottom: si === (r.sections.length - 1) ? 26 : 0 }
         },
@@ -9795,7 +9989,7 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
 
         // The open questions come before the pillars now: what you answer here
         // is what you then decide each pillar against.
-        (r.questions || []).length > 0 && React.createElement("div", { style: { marginBottom: 26 } },
+        !aligned && (r.questions || []).length > 0 && React.createElement("div", { style: { marginBottom: 26 } },
           React.createElement(SeasonSectionHead, {
             num: "02",
             title: "Worth asking"
@@ -9822,7 +10016,7 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
 
         // Straight from the arithmetic. Deliberately the plainest thing in the
         // reading: two numbers, with nothing drawing a conclusion.
-        (entry.ledger || []).length > 0 && React.createElement("div", { style: { marginBottom: 24 } },
+        !aligned && (entry.ledger || []).length > 0 && React.createElement("div", { style: { marginBottom: 24 } },
           React.createElement(SeasonSectionHead, {
             num: "03",
             title: "Your life pillars",
@@ -9842,7 +10036,10 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
               note: (entry.notes || {})[`p:${key}`] || "",
               // Keyed by the name the reading was written under, which is what
               // the model was given.
-              pillarNote: (r.pillarNotes || {})[row.pillar],
+              pillarNote: (() => {
+                const pn = (r.pillarNotes || {})[row.pillar];
+                return pn && typeof pn === "object" ? [pn.read, pn.detail].filter(Boolean).join(": ") : pn;
+              })(),
               canEdit: canRespond,
               goalFor,
               onNote: text => onNote(`p:${key}`, text),
@@ -9856,14 +10053,14 @@ function SeasonReading({ entry: latest, cats, goalFor, canEdit: canEditLatest, o
         // intentions you wrote, handed back, and one question whose answer
         // the next Waypoint opens with. Older readings keep the "Next season"
         // suggestions they were written with.
-        !r.weekly && !partial && Array.isArray(r.intentions) && React.createElement(WaypointLookingForward, {
+        !aligned && !partial && Array.isArray(r.intentions) && React.createElement(WaypointLookingForward, {
           entry,
           cats,
           canEdit: canRespond,
           onNote,
           onAddIntention
         }),
-        !r.weekly && !partial && !Array.isArray(r.intentions) && React.createElement(SeasonActions, {
+        !aligned && !partial && !Array.isArray(r.intentions) && React.createElement(SeasonActions, {
           entry,
           cats,
           canEdit,
@@ -15782,7 +15979,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v12.8.3";
+  const APP_VERSION = "v12.9.1";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
@@ -16081,7 +16278,7 @@ return /*#__PURE__*/React.createElement("div", {
     onEditAction: (item, text) => seasonsStore.setActionState(openSeasonId, item.id, { text }),
     onRepillarAction: (item, patch) => seasonsStore.setActionState(openSeasonId, item.id, patch),
     onAddOwnAction: (pillar, text) => addOwnSeasonAction(openSeasonId, pillar, text),
-    onPillarTarget: (id, v) => saveGoals({ ...goals, [id]: v }),
+    onPillarTarget: (id, v) => (v == null ? removeGoal(id) : saveGoals({ ...goals, [id]: v })),
     onPillarRename: (id, name) => saveCats(pillarOps.rename(cats, id, name)),
     onRegenerate: opts => runSeasonReading(spanFromId(openSeasonId, seasonsStore.get(openSeasonId)), opts)
   }), showStartFreshConfirm && /*#__PURE__*/React.createElement(StartFreshDialog, {
