@@ -5060,175 +5060,194 @@ function SciencePage({
     }
   }, "A meaningful life emerges from deliberate choices across a handful of domains — chosen with care, planned with intention, and reflected on honestly. Not every pillar every day. But enough of them, often enough, that your week reliably contains what matters."))));
 }
-// A segmented time field: the hour, the minutes and the meridiem are each
-// their own control. Clicking the hour opens a grid of hours anchored under
-// it, clicking the minutes opens the four quarters, and the meridiem toggles
-// in place. This replaces the native <input type="time">, which cannot do
-// this -- its segments aren't individually addressable, and Chromium's clock
-// popup ignores `step` and always lists all 60 minutes.
-function TimeField({ value, onChange, inputStyle }) {
-  const [menu, setMenu] = useState(null);
+// A time field in the manner of Google Calendar: one box showing the whole
+// time ("10:30 AM"). Clicking it opens a list of times in 15-minute steps,
+// scrolled to the current one; on a computer you can also just type ("1030",
+// "2p", "14:15") and press Enter. The end field lists the times after the
+// start with the length beside each ("11:30 AM  1 hr"), so setting an
+// activity is two clicks: pick the start, pick the length. It replaces a
+// segmented hour / minutes / AM-PM control, where the meridiem was a separate
+// toggle and easy to leave on the wrong half of the day.
+function fmtClock(min) {
+  const t = (min % 1440 + 1440) % 1440;
+  const hh = Math.floor(t / 60),
+    mm = t % 60;
+  return `${hh % 12 || 12}:${String(mm).padStart(2, "0")} ${hh < 12 ? "AM" : "PM"}`;
+}
+function fmtLength(m) {
+  if (m < 60) return `${m} min`;
+  const hrs = Math.floor(m / 60),
+    rest = m % 60;
+  if (!rest) return `${hrs} hr${hrs > 1 ? "s" : ""}`;
+  if (rest === 30) return `${hrs}.5 hrs`;
+  return `${hrs} hr ${rest} min`;
+}
+// Every quarter hour of the day, for the start-time list.
+const QUARTER_TIMES = Array.from({ length: 96 }, (_, i) => ({ min: i * 15, label: fmtClock(i * 15) }));
+// Reads what someone typed into a time box. Without "am"/"pm", an hour of 12
+// or less is placed by `guess` (the start field reads 1-6 as afternoon, the
+// end field takes the first match after the start). Snaps to 15 minutes.
+function parseTypedTime(raw, guess) {
+  const s = String(raw || "").trim().toLowerCase().replace(/\s+/g, "");
+  const m = s.match(/^(\d{1,2})(?:[:.]?(\d{2}))?(a|am|p|pm)?$/);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const mm = m[2] ? Number(m[2]) : 0;
+  if (h > 23 || mm > 59) return null;
+  let min;
+  if (m[3]) {
+    if (h < 1 || h > 12) return null;
+    min = (h % 12 + (m[3][0] === "p" ? 12 : 0)) * 60 + mm;
+  } else if (h === 0 || h > 12 || m[1].length === 2 && m[1][0] === "0") {
+    min = h * 60 + mm;
+  } else {
+    min = guess(h % 12, mm);
+  }
+  return Math.round(min / TIME_STEP_MIN) * TIME_STEP_MIN % 1440;
+}
+function QuarterTimeField({ value, onChange, options, guess, inputStyle, ariaLabel, width = 104 }) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(null);
+  const [hi, setHi] = useState(-1);
   const wrapRef = useRef(null);
-  const hourListRef = useRef(null);
+  const listRef = useRef(null);
+  const inputRef = useRef(null);
+  const cur = tmToMin(value);
+  const typed = draft != null ? parseTypedTime(draft, guess) : null;
+  const target = typed != null ? typed : cur;
+  const selIdx = options.findIndex(o => o.min % 1440 === target);
   useEffect(() => {
-    if (!menu) return;
-    // Open the hour list already scrolled to the current hour, so the list
-    // starts where the user's attention is rather than at 12.
-    if (menu === "hour" && hourListRef.current) {
-      const sel = hourListRef.current.querySelector("[data-selected='1']");
-      if (sel) hourListRef.current.scrollTop = Math.max(0, sel.offsetTop - hourListRef.current.clientHeight / 2 + sel.offsetHeight / 2);
-    }
+    if (!open) return;
     function onDocDown(e) {
-      if (wrapRef.current && !wrapRef.current.contains(e.target)) setMenu(null);
-    }
-    function onKey(e) {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setMenu(null);
-      }
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) finish(false);
     }
     document.addEventListener("mousedown", onDocDown);
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("mousedown", onDocDown);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }, [menu]);
-  const cur = tmToMin(value);
-  const safe = cur == null ? 9 * 60 : cur;
-  const h24 = Math.floor(safe / 60);
-  const mm = safe % 60;
-  const period = h24 < 12 ? "AM" : "PM";
-  let h12 = h24 % 12;
-  if (h12 === 0) h12 = 12;
-  const quarter = Math.min(45, Math.round(mm / TIME_STEP_MIN) * TIME_STEP_MIN);
-  function commit(nextH12, nextMin, nextPeriod) {
-    const hh = (nextH12 % 12) + (nextPeriod === "PM" ? 12 : 0);
-    onChange(tmToStr(hh * 60 + nextMin));
+    return () => document.removeEventListener("mousedown", onDocDown);
+  });
+  // Keep the chosen (or typed, or arrowed-to) time in the middle of the list.
+  useEffect(() => {
+    if (!open || !listRef.current) return;
+    const idx = hi >= 0 ? hi : selIdx;
+    const el = listRef.current.children[idx];
+    if (el) listRef.current.scrollTop = Math.max(0, el.offsetTop - listRef.current.clientHeight / 2 + el.offsetHeight / 2);
+  }, [open, hi, selIdx]);
+  function pick(min) {
+    onChange(tmToStr(min));
+    setDraft(null);
+    setHi(-1);
+    setOpen(false);
   }
-  function nudge(segment, dir) {
-    if (segment === "hour") commit((h12 + dir + 11) % 12 + 1, mm, period);
-    else if (segment === "minute") commit(h12, (quarter + dir * TIME_STEP_MIN + 60) % 60, period);
-    else commit(h12, mm, period === "AM" ? "PM" : "AM");
+  // Leaving the box keeps a time that was typed, and ignores anything that
+  // doesn't read as one.
+  function finish(useHi) {
+    if (useHi && hi >= 0 && draft == null) return pick(options[hi].min);
+    if (typed != null && typed !== cur) return pick(typed);
+    setDraft(null);
+    setHi(-1);
+    setOpen(false);
   }
-  function segKeyDown(segment) {
-    return e => {
-      if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-        e.preventDefault();
-        nudge(segment, e.key === "ArrowUp" ? 1 : -1);
-      } else if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        if (segment === "period") nudge("period", 1);else setMenu(m => m === segment ? null : segment);
-      }
-    };
+  function onKeyDown(e) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!open) setOpen(true);
+      const from = hi >= 0 ? hi : selIdx >= 0 ? selIdx : 0;
+      setDraft(null);
+      setHi(Math.max(0, Math.min(options.length - 1, from + (e.key === "ArrowDown" ? 1 : -1))));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      finish(true);
+      inputRef.current && inputRef.current.blur();
+    } else if (e.key === "Escape" && open) {
+      e.stopPropagation();
+      setDraft(null);
+      setHi(-1);
+      setOpen(false);
+    } else if (e.key === "Tab") {
+      finish(true);
+    }
   }
-  // 12 comes after 11, where people look for it, not at the top.
-  const HOURS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
-  const QUARTERS = [0, 15, 30, 45];
-  function segStyle(active) {
-    return {
-      border: "none",
-      background: active ? ACCENT_WASH : "transparent",
-      color: active ? ACCENT : INK,
-      fontFamily: "inherit",
-      fontSize: 13,
-      fontWeight: 600,
-      lineHeight: 1.2,
-      padding: "2px 4px",
-      borderRadius: 5,
-      cursor: "pointer",
-      fontVariantNumeric: "tabular-nums",
-      outlineOffset: 1
-    };
-  }
-  function optStyle(selected) {
-    return {
-      border: "none",
-      background: selected ? ACCENT : "transparent",
-      color: selected ? ON_DARK : INK_2,
-      fontFamily: "inherit",
-      fontSize: 12,
-      fontWeight: selected ? 700 : 500,
-      padding: "5px 0",
-      borderRadius: 5,
-      cursor: "pointer",
-      fontVariantNumeric: "tabular-nums",
-      minWidth: 42
-    };
-  }
-  const popStyle = {
-    position: "absolute",
-    top: "calc(100% + 5px)",
-    left: 0,
-    zIndex: 1100,
-    background: SURFACE,
-    border: `1px solid ${HAIRLINE}`,
-    borderRadius: 9,
-    boxShadow: "0 8px 24px rgba(0,0,0,0.14)",
-    padding: 4
-  };
+  const shown = draft != null ? draft : cur == null ? "" : fmtClock(cur);
   return /*#__PURE__*/React.createElement("div", {
     ref: wrapRef,
+    style: { position: "relative", flexShrink: 0 }
+  }, /*#__PURE__*/React.createElement("input", {
+    ref: inputRef,
+    type: "text",
+    "aria-label": ariaLabel,
+    "aria-expanded": open,
+    readOnly: NO_HOVER,
+    inputMode: NO_HOVER ? "none" : "text",
+    value: shown,
+    onFocus: e => {
+      setOpen(true);
+      if (!NO_HOVER) e.target.select();
+    },
+    onClick: () => setOpen(true),
+    onChange: e => {
+      setDraft(e.target.value);
+      setHi(-1);
+      setOpen(true);
+    },
+    onKeyDown,
     style: {
       ...inputStyle,
-      display: "flex",
-      alignItems: "center",
-      gap: 1,
-      background: SURFACE,
-      cursor: "default"
+      width,
+      fontWeight: 600,
+      fontVariantNumeric: "tabular-nums",
+      cursor: NO_HOVER ? "pointer" : "text",
+      borderColor: open ? ACCENT : inputStyle && inputStyle.borderColor
     }
-  }, /*#__PURE__*/React.createElement("span", {
-    style: { position: "relative" }
-  }, /*#__PURE__*/React.createElement("button", {
-    type: "button",
-    "aria-label": "Hour",
-    "aria-expanded": menu === "hour",
-    onMouseDown: e => e.preventDefault(),
-    onClick: () => setMenu(m => m === "hour" ? null : "hour"),
-    onKeyDown: segKeyDown("hour"),
-    style: segStyle(menu === "hour")
-  }, h12), menu === "hour" && /*#__PURE__*/React.createElement("div", {
-    ref: hourListRef,
-    style: { ...popStyle, display: "flex", flexDirection: "column", gap: 2, maxHeight: 156, overflowY: "auto", scrollbarWidth: "thin" }
-  }, HOURS.map(h => /*#__PURE__*/React.createElement("button", {
-    key: h,
-    type: "button",
-    "data-selected": h === h12 ? "1" : "0",
-    onClick: () => {
-      commit(h, quarter, period);
-      setMenu(null);
-    },
-    style: optStyle(h === h12)
-  }, h)))), /*#__PURE__*/React.createElement("span", {
-    style: { color: INK_3, fontSize: 13, fontWeight: 600 }
-  }, ":"), /*#__PURE__*/React.createElement("span", {
-    style: { position: "relative" }
-  }, /*#__PURE__*/React.createElement("button", {
-    type: "button",
-    "aria-label": "Minutes",
-    "aria-expanded": menu === "minute",
-    onMouseDown: e => e.preventDefault(),
-    onClick: () => setMenu(m => m === "minute" ? null : "minute"),
-    onKeyDown: segKeyDown("minute"),
-    style: segStyle(menu === "minute")
-  }, String(mm).padStart(2, "0")), menu === "minute" && /*#__PURE__*/React.createElement("div", {
-    style: { ...popStyle, display: "flex", flexDirection: "column", gap: 2 }
-  }, QUARTERS.map(q => /*#__PURE__*/React.createElement("button", {
-    key: q,
-    type: "button",
-    onClick: () => {
-      commit(h12, q, period);
-      setMenu(null);
-    },
-    style: optStyle(q === mm)
-  }, String(q).padStart(2, "0"))))), /*#__PURE__*/React.createElement("button", {
-    type: "button",
-    "aria-label": "AM or PM",
-    onMouseDown: e => e.preventDefault(),
-    onClick: () => commit(h12, mm, period === "AM" ? "PM" : "AM"),
-    onKeyDown: segKeyDown("period"),
-    style: { ...segStyle(false), marginLeft: 3, color: INK_2 }
-  }, period));
+  }), open && /*#__PURE__*/React.createElement("div", {
+    ref: listRef,
+    role: "listbox",
+    style: {
+      position: "absolute",
+      top: "calc(100% + 5px)",
+      left: 0,
+      zIndex: 1100,
+      minWidth: "100%",
+      maxHeight: 216,
+      overflowY: "auto",
+      scrollbarWidth: "thin",
+      background: SURFACE,
+      border: `1px solid ${HAIRLINE}`,
+      borderRadius: 9,
+      boxShadow: "0 8px 24px rgba(0,0,0,0.14)",
+      padding: 4,
+      boxSizing: "border-box"
+    }
+  }, options.map((o, i) => {
+    const sel = i === selIdx;
+    const lit = i === hi;
+    return /*#__PURE__*/React.createElement("button", {
+      key: o.min,
+      type: "button",
+      role: "option",
+      "aria-selected": sel,
+      onMouseDown: e => e.preventDefault(),
+      onClick: () => pick(o.min),
+      style: {
+        display: "flex",
+        alignItems: "baseline",
+        gap: 10,
+        width: "100%",
+        border: "none",
+        background: sel ? ACCENT : lit ? ACCENT_WASH : "transparent",
+        color: sel ? ON_DARK : INK,
+        fontFamily: "inherit",
+        fontSize: 13,
+        fontWeight: sel ? 700 : 500,
+        textAlign: "left",
+        padding: NO_HOVER ? "9px 10px" : "6px 10px",
+        borderRadius: 5,
+        cursor: "pointer",
+        whiteSpace: "nowrap",
+        fontVariantNumeric: "tabular-nums"
+      }
+    }, /*#__PURE__*/React.createElement("span", null, o.label), o.note && /*#__PURE__*/React.createElement("span", {
+      style: { color: sel ? ON_DARK : INK_3, fontSize: 12, fontWeight: 500, marginLeft: "auto" }
+    }, o.note));
+  })));
 }
 // One scheduled item in the By time view: its block in the day column, sized
 // by its duration, with the done tick, reflect bubble, link, and the handle at
@@ -5239,10 +5258,12 @@ function CalendarEventTile({
   hoveredKey, setHoveredKey, setDragOverSlot, setResizing, itemActions,
   handleDropOnHour, computeDropTime, ds
 }) {
-  const top = (it.hh - CAL_HOUR_START) * CAL_HOUR_PX + it.mm / 60 * CAL_HOUR_PX;
-  const height = Math.max(16, it.duration / 60 * CAL_HOUR_PX - 4);
-  const endH = Math.floor(it.endMin / 60) % 24,
-    endM = it.endMin % 60;
+  // Position from the display span (pinned inside the grid for items that
+  // start before or run past the visible hours); label from the real times.
+  const top = (it.dispStart - CAL_HOUR_START * 60) / 60 * CAL_HOUR_PX;
+  const height = Math.max(16, it.dispDuration / 60 * CAL_HOUR_PX - 4);
+  const endH = Math.floor(it.trueEndMin / 60) % 24,
+    endM = it.trueEndMin % 60;
   const timeLabel = `${fmtTime(it.hh, it.mm)} \u2013 ${fmtTime(endH, endM)}`;
   const colWidthPct = 100 / it.numCols;
   const leftCalc = `calc(${it.col * colWidthPct}% + ${it.col === 0 ? 3 : 2}px)`;
@@ -5252,7 +5273,7 @@ function CalendarEventTile({
   const isHoveredThis = hoveredKey === itemKey;
   const isNudgeThis = isPastOrToday && nudgeItem && nudgeItem.ds === ds && nudgeItem.catId === it.cat.id && nudgeItem.entryId === it.id;
   const isBeingDraggedSched = isOwnView && dragItem && dragItem.ds === ds && dragItem.entryId === it.id;
-  const showTime = !CAL_WRAP_TITLES && it.numCols === 1 && plainOf(it.text).length <= 22;
+  const showTime = it.offGrid || !CAL_WRAP_TITLES && it.numCols === 1 && plainOf(it.text).length <= 22;
   const accent0 = pillarAccent(it.allCats, it.isDone, null, CAL_WRAP_TITLES ? "bottom" : height >= 52 ? "bottom" : "left", height, it.id);
   // On a phone a tile drops the desktop's wide text indent, and any further
   // pillars show as a slim strip across the top rather than a band down the
@@ -5668,7 +5689,29 @@ function CalendarDayColumn({
     const isResizingThis = resizing && resizing.ds === ds && resizing.entryId === it.id;
     const duration = isResizingThis && resizePreview != null ? resizePreview : it.sched.duration;
     const startMin = hh * 60 + mm;
-    return { ...it, hh, mm, duration, isResizingThis, startMin, endMin: startMin + duration };
+    const trueEndMin = startMin + duration;
+    // The grid only covers CAL_HOUR_START..CAL_HOUR_END. An item outside it
+    // used to be drawn off the bottom (or top) of the column and vanish, so a
+    // 10:30 PM entry could sit unseen next to its 10:30 AM twin. Pin such items
+    // to the nearest edge (they keep their real time label) and trim ones that
+    // run past the end.
+    const gridStart = CAL_HOUR_START * 60,
+      gridEnd = (CAL_HOUR_END + 1) * 60;
+    let dispStart = startMin,
+      dispDuration = duration,
+      offGrid = false;
+    if (startMin >= gridEnd) {
+      offGrid = true;
+      dispDuration = Math.min(duration, 30);
+      dispStart = gridEnd - dispDuration;
+    } else if (startMin < gridStart) {
+      offGrid = true;
+      dispStart = gridStart;
+      dispDuration = Math.max(30, trueEndMin - gridStart);
+    }
+    dispDuration = Math.min(dispDuration, gridEnd - dispStart);
+    return { ...it, hh, mm, duration, isResizingThis, trueEndMin, dispStart, dispDuration, offGrid,
+      startMin: dispStart, endMin: dispStart + dispDuration };
   }));
   return /*#__PURE__*/React.createElement("div", {
     key: i,
@@ -11861,8 +11904,10 @@ function EventDialog({ dlg, cats, onSave, actions }) {
 
   // ---- Action bar ---------------------------------------------------------
   // Same three things as the calendar's hover bar, at one size: a 13px done
-  // ring, a 15px bubble and a 15px bin read as the same weight. The ring fills
-  // with the first pillar's tile colour, as on the calendar.
+  // ring, a 15px bubble and a 15px bin read as the same weight, and all three
+  // rest in the same gray (INK_3) with no divider, so none looks more or less
+  // available than the others. The ring
+  // fills with the first pillar's tile colour when done, as on the calendar.
   const canDone = isNew ? ds <= todayDs : !!actions?.onToggleDone;
   const isDone = isNew ? !!editDone : !!actions?.isDone;
   const doneColor = isNew
@@ -11884,7 +11929,7 @@ function EventDialog({ dlg, cats, onSave, actions }) {
         width: 13, height: 13, borderRadius: "50%", boxSizing: "border-box",
         display: "flex", alignItems: "center", justifyContent: "center",
         background: isDone ? doneColor : "transparent",
-        border: `1.5px solid ${isDone ? doneColor : PLAN_RING}`
+        border: `1.5px solid ${isDone ? doneColor : INK_3}`
       }
     }, isDone && h("svg", { width: 8, height: 8, viewBox: "0 0 12 12", "aria-hidden": "true" },
       h("path", { d: "M2 6.4L4.7 9L10 3.4", fill: "none", stroke: ON_DARK, strokeWidth: "2.2", strokeLinecap: "round", strokeLinejoin: "round" }))),
@@ -11901,7 +11946,7 @@ function EventDialog({ dlg, cats, onSave, actions }) {
       background: SURFACE, border: `1px solid ${HAIRLINE}`, borderRadius: 7,
       boxShadow: "0 1px 3px rgba(0,0,0,0.06)", marginBottom: -12
     }
-  }, doneBtn, reflectBtn, deleteBtn && h("span", { "aria-hidden": "true", style: { width: 1, height: 14, background: HAIRLINE, margin: "0 1px" } }), deleteBtn);
+  }, doneBtn, reflectBtn, deleteBtn);
 
   // ---- Rows ---------------------------------------------------------------
   const rowH = touch ? 50 : 46;
@@ -11958,7 +12003,24 @@ function EventDialog({ dlg, cats, onSave, actions }) {
   const dateBox = { ...fieldBox, whiteSpace: "nowrap", padding: touch ? "0 14px" : "0 11px" };
   const dateLink = { border: "none", background: "none", padding: "0 6px 0 0", fontFamily: "inherit", fontSize: fs, fontWeight: 600, color: ACCENT, whiteSpace: "nowrap" };
 
-  // When
+  // When. The start lists every quarter hour of the day; the end lists the
+  // twelve hours after the start, each with its length, so the end is chosen
+  // as "how long" rather than as a second clock time.
+  const timeBox = { ...fieldBox, padding: touch ? "9px 10px" : "6px 9px" };
+  const startOptions = QUARTER_TIMES;
+  const startMinNow = tmToMin(editStart) ?? 9 * 60;
+  const endOptions = [];
+  for (let d = CAL_MIN_DURATION; d <= 12 * 60; d += TIME_STEP_MIN) {
+    endOptions.push({ min: startMinNow + d, label: fmtClock(startMinNow + d), note: fmtLength(d) });
+  }
+  // Typed without am/pm: a start of 1-6 is afternoon, 7-11 morning, 12 noon;
+  // an end is the first such time after the start.
+  const guessStart = (h12, mm) => ((h12 === 0 ? 12 : h12 <= 6 ? h12 + 12 : h12) * 60 + mm);
+  const guessEnd = (h12, mm) => {
+    const am = (h12 * 60 + mm) % 1440, pm = am + 720;
+    const ahead = x => ((x - startMinNow) % 1440 + 1440) % 1440 || 1440;
+    return ahead(am) <= ahead(pm) ? am : pm;
+  };
   let whenRow;
   if (openRow === "when") {
     whenRow = openRowEl("when", editUnscheduled ? DIALOG_ICONS.cal : DIALOG_ICONS.clock, "When",
@@ -11967,9 +12029,9 @@ function EventDialog({ dlg, cats, onSave, actions }) {
         editUnscheduled
           ? actionLink("Add time", addTime, { marginLeft: 6 })
           : [
-            h(TimeField, { key: "s", value: editStart, onChange: changeStart, inputStyle: { ...fieldBox, padding: touch ? "7px 6px" : "4px 5px" } }),
+            h(QuarterTimeField, { key: "s", ariaLabel: "Start time", value: editStart, onChange: changeStart, options: startOptions, guess: guessStart, inputStyle: timeBox }),
             h("span", { key: "d", style: { color: INK_3, fontSize: fs } }, "–"),
-            h(TimeField, { key: "e", value: editEnd, onChange: raw => setEditEnd(raw ? snapToQuarter(raw) : raw), inputStyle: { ...fieldBox, padding: touch ? "7px 6px" : "4px 5px" } }),
+            h(QuarterTimeField, { key: "e", ariaLabel: "End time", value: editEnd, onChange: raw => setEditEnd(raw ? snapToQuarter(raw) : raw), options: endOptions, guess: guessEnd, inputStyle: timeBox, width: 104 }),
             h("button", {
               key: "x", type: "button", "aria-label": "No set time", title: "No set time",
               onClick: () => setEditUnscheduled(true),
@@ -15979,7 +16041,7 @@ function Planner() {
     openEdit: isOwnView ? openEditById : null,
     openCreate: isOwnView ? openCreate : null
   };
-  const APP_VERSION = "v12.9.1";
+  const APP_VERSION = "v12.10.2";
   function phoneStepDay(delta) {
     setPhoneSlide(delta > 0 ? "next" : "prev");
     const i = phoneDay + delta;
